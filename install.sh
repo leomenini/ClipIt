@@ -122,6 +122,7 @@ fetch() {
 # latest_tag OWNER/REPO: print the tag of the repo's latest GitHub release
 latest_tag() {
   local url tag
+  has curl || return 1
   url=$(curl_https --head --output /dev/null --write-out '%{url_effective}' \
     "https://github.com/$1/releases/latest") || return 1
   tag=${url##*/tag/}
@@ -176,7 +177,7 @@ find_missing_deps() {
   has curl || missing_deps+=(curl)
   [[ -r /etc/ssl/certs/ca-certificates.crt ]] || missing_deps+=(ca-certificates)
   { has ffmpeg && has ffprobe; } || missing_deps+=(ffmpeg)
-  if ((!SKIP_DENO)) && ! has deno && ! has unzip && ! has python3; then
+  if ((!SKIP_DENO)) && { ! has deno || ((FORCE)); } && ! has unzip && ! has python3; then
     missing_deps+=(unzip)
   fi
   return 0
@@ -394,7 +395,10 @@ bin_dir_expr() {
   fi
 }
 
-shell_name() { printf '%s' "${SHELL##*/}"; }
+shell_name() {
+  local sh=${SHELL:-}
+  printf '%s' "${sh##*/}"
+}
 
 shell_rc() {
   case $(shell_name) in
@@ -473,6 +477,16 @@ path_advice() {
 
 # --- Uninstall ----------------------------------------------------------------
 
+# has_block FILE: true if FILE has the begin marker followed later by the end
+# marker. Without both, removing could eat everything after the begin marker.
+has_block() {
+  [[ -f $1 ]] && awk -v b="$MARK_BEGIN" -v e="$MARK_END" '
+    $0 == b { open = 1 }
+    open && $0 == e { found = 1 }
+    END { exit !found }
+  ' "$1"
+}
+
 # remove_block FILE: delete the marked block, keeping symlinks and permissions
 remove_block() {
   local real tmpf
@@ -482,13 +496,16 @@ remove_block() {
     return
   fi
   tmpf=$(mktemp -- "$real.clip-XXXXXX")
-  awk -v b="$MARK_BEGIN" -v e="$MARK_END" '
-    $0 == b { skip = 1; next }
-    skip && $0 == e { skip = 0; next }
-    !skip
-  ' "$real" >"$tmpf"
-  chmod --reference="$real" -- "$tmpf"
-  mv -f -- "$tmpf" "$real"
+  if ! awk -v b="$MARK_BEGIN" -v e="$MARK_END" '
+      $0 == b { skip = 1; next }
+      skip && $0 == e { skip = 0; next }
+      !skip
+    ' "$real" >"$tmpf" ||
+    ! chmod --reference="$real" -- "$tmpf" ||
+    ! mv -f -- "$tmpf" "$real"; then
+    rm -f -- "$tmpf"
+    die "could not remove the clip block from $1 (file left unchanged)"
+  fi
 }
 
 uninstall() {
@@ -515,9 +532,15 @@ uninstall() {
         fi
         ;;
       rc)
-        if [[ -f $target ]] && grep -qxF -- "$MARK_BEGIN" "$target"; then
+        if has_block "$target"; then
           remove_block "$target"
           done_items+=("removed the PATH block from $target")
+          # The fish file holds nothing but the block: delete it once empty.
+          if [[ ${target##*/} == clip-installer.fish && ! -s $target ]]; then
+            run rm -f -- "$target"
+          fi
+        elif [[ -f $target ]] && grep -qxF -- "$MARK_BEGIN" "$target"; then
+          warnings+=("$target has the clip start marker but no end marker: left it alone, remove the block by hand")
         fi
         ;;
     esac
@@ -598,17 +621,17 @@ main() {
   ensure_system_deps
   WORK_DIR=$(mktemp -d "${TMPDIR:-/tmp}/clip-install.XXXXXXXX")
   trap 'rm -rf -- "$WORK_DIR"' EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
   [[ -d $BIN_DIR ]] || run mkdir -p -- "$BIN_DIR"
 
   install_clip
   install_ytdlp
   install_deno
 
-  if bin_dir_in_path; then
-    :
-  elif ((MODIFY_PATH)); then
+  if ((MODIFY_PATH)); then
     modify_path
-  else
+  elif ! bin_dir_in_path; then
     path_advice
   fi
   summary

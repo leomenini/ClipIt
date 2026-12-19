@@ -7,6 +7,18 @@
 
 set -euo pipefail
 
+# ffprobe and awk print dot decimals, which bash's printf rejects under a
+# comma-decimal locale (es_AR, de_DE, ...). LC_ALL would override LC_NUMERIC.
+if [[ -n ${LC_ALL:-} ]]; then
+  export LANG=$LC_ALL
+  unset LC_ALL
+fi
+export LC_NUMERIC=C
+
+# Fall back to the yt-dlp/deno installed next to clip when that folder is not
+# in PATH (e.g. when clip is run by its full path).
+PATH="$PATH:$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")"
+
 readonly VERSION="0.1.0"
 readonly PROG="${0##*/}"
 
@@ -19,7 +31,8 @@ Download an exact short clip of a video and save it as MP4 (H.264 + AAC).
   URL        video link, in quotes
   START      seconds (90), mm:ss (1:30) or hh:mm:ss (1:02:30); decimals allowed (1:30.5)
   DURATION   seconds; default 5
-  OUTPUT     output file; default clip_YYYYMMDD_HHMMSS.mp4
+  OUTPUT     output .mp4 file, or a folder to save it in;
+             default clip_YYYYMMDD_HHMMSS.mp4
 
 Options:
   -m, --margin SEC   extra seconds downloaded before and after the clip (default 10)
@@ -87,13 +100,14 @@ while (($#)); do
   shift
 done
 
-((${#positional[@]} >= 2 && ${#positional[@]} <= 4)) ||
-  usage_error "a URL and a start time are required"
+((${#positional[@]} >= 2)) || usage_error "a URL and a start time are required"
+((${#positional[@]} <= 4)) || usage_error "too many arguments (yt-dlp options go after --)"
 
 url=${positional[0]}
 start_arg=${positional[1]}
 duration=${positional[2]:-5}
-out=${positional[3]:-clip_$(date +%Y%m%d_%H%M%S).mp4}
+default_name=clip_$(date +%Y%m%d_%H%M%S).mp4
+out=${positional[3]:-$default_name}
 
 [[ $url =~ ^https?:// ]] || usage_error "the URL must start with http:// or https://"
 start=$(to_seconds "$start_arg") || usage_error "invalid start time: '$start_arg' (use 90, 1:30 or 1:02:30)"
@@ -102,8 +116,15 @@ if ! [[ $duration =~ ^[0-9]+(\.[0-9]+)?$ ]] || ! awk -v d="$duration" 'BEGIN { e
 fi
 [[ $margin =~ ^[0-9]+$ ]] || usage_error "invalid margin: '$margin' (must be a whole number)"
 
-# Output: add .mp4 if there is no extension, never treat it as an ffmpeg option.
-[[ ${out##*/} == *.* ]] || out+=".mp4"
+# Output: a folder gets the default name inside it; add .mp4 if there is no
+# extension; refuse other extensions, since the file is always MP4.
+[[ -d $out || $out == */ ]] && out="${out%/}/$default_name"
+out_name=${out##*/}
+if [[ $out_name != *.* ]]; then
+  out+=".mp4"
+elif [[ ${out_name##*.} != [mM][pP]4 ]]; then
+  usage_error "the output must be an .mp4 file, clip always writes MP4 (got '$out_name')"
+fi
 [[ $out == -* ]] && out="./$out"
 out_dir=$(dirname -- "$out")
 [[ -d $out_dir ]] || die "directory '$out_dir' does not exist"
@@ -153,10 +174,12 @@ shopt -u nullglob
 ((${#raw[@]} == 1)) || die "yt-dlp did not leave the expected file"
 
 # Encode into $tmp first, so a failed or interrupted run never leaves a broken
-# file at the destination.
+# file at the destination. 0:V (capital) skips embedded cover images; the scale
+# filter rounds odd sizes down to even, which yuv420p needs (a no-op otherwise).
 ffmpeg -hide_banner -loglevel error -nostdin -y \
   -ss "$offset" -i "${raw[0]}" -t "$duration" \
-  -map 0:v:0 -map '0:a:0?' \
+  -map 0:V:0 -map '0:a:0?' \
+  -vf 'scale=trunc(iw/2)*2:trunc(ih/2)*2' \
   -c:v libx264 -crf 18 -preset veryfast -pix_fmt yuv420p \
   -c:a aac -b:a 192k -movflags +faststart \
   "$tmp/out.mp4" ||
@@ -171,5 +194,5 @@ if awk -v l="$clip_len" -v d="$duration" 'BEGIN { exit !(l < d - 0.5) }'; then
   printf '%s: warning: the video ends early; the clip is %.1f s long\n' "$PROG" "$clip_len" >&2
 fi
 
-mv -f -- "$tmp/out.mp4" "$out"
+mv -f -T -- "$tmp/out.mp4" "$out"
 printf 'Done: %s (%.1f s from %s)\n' "$out" "$clip_len" "$start_arg"
