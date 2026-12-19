@@ -12,28 +12,28 @@ readonly PROG="${0##*/}"
 
 usage() {
   cat <<EOF
-Uso: $PROG [opciones] URL INICIO [DURACION] [SALIDA] [-- opciones de yt-dlp]
+Usage: $PROG [options] URL START [DURATION] [OUTPUT] [-- yt-dlp options]
 
-Baja un clip exacto de un video y lo guarda en MP4 (H.264 + AAC).
+Download an exact short clip of a video and save it as MP4 (H.264 + AAC).
 
-  URL        link del video, entre comillas
-  INICIO     segundos (90), mm:ss (1:30) o hh:mm:ss (1:02:30); acepta decimales (1:30.5)
-  DURACION   segundos; por defecto 5
-  SALIDA     archivo de salida; por defecto clip_AAAAMMDD_HHMMSS.mp4
+  URL        video link, in quotes
+  START      seconds (90), mm:ss (1:30) or hh:mm:ss (1:02:30); decimals allowed (1:30.5)
+  DURATION   seconds; default 5
+  OUTPUT     output file; default clip_YYYYMMDD_HHMMSS.mp4
 
-Opciones:
-  -m, --margin SEG   segundos extra que se bajan antes y después del clip (por defecto 10)
-  -f, --force        sobrescribir SALIDA si ya existe
-  -h, --help         mostrar esta ayuda
-  -V, --version      mostrar la versión
+Options:
+  -m, --margin SEC   extra seconds downloaded before and after the clip (default 10)
+  -f, --force        overwrite OUTPUT if it already exists
+  -h, --help         show this help
+  -V, --version      show the version
 
-Lo que va después de -- se le pasa a yt-dlp tal cual. Por ejemplo, para un
-video que pide iniciar sesión:
+Anything after -- is passed to yt-dlp as is. For example, for a video that
+requires logging in:
   $PROG "URL" 1:30 8 -- --cookies-from-browser firefox
 
-Ejemplos:
-  $PROG "URL" 1:30              5 segundos desde 1:30
-  $PROG "URL" 1:30 8 gol.mp4    8 segundos desde 1:30, guardado como gol.mp4
+Examples:
+  $PROG "URL" 1:30              5 seconds starting at 1:30
+  $PROG "URL" 1:30 8 goal.mp4   8 seconds starting at 1:30, saved as goal.mp4
 EOF
 }
 
@@ -44,7 +44,7 @@ die() {
 
 usage_error() {
   printf '%s: %s\n' "$PROG" "$*" >&2
-  printf "Probá '%s --help'.\n" "$PROG" >&2
+  printf "Try '%s --help'.\n" "$PROG" >&2
   exit 2
 }
 
@@ -75,41 +75,41 @@ while (($#)); do
     -V | --version) printf '%s %s\n' "$PROG" "$VERSION"; exit 0 ;;
     -f | --force) force=1 ;;
     -m | --margin)
-      (($# >= 2)) || usage_error "falta el valor de $1"
+      (($# >= 2)) || usage_error "missing value for $1"
       margin=$2
       shift
       ;;
     --margin=*) margin=${1#*=} ;;
     --) shift; ytdlp_extra=("$@"); break ;;
-    -?*) usage_error "opción desconocida: $1" ;;
+    -?*) usage_error "unknown option: $1" ;;
     *) positional+=("$1") ;;
   esac
   shift
 done
 
 ((${#positional[@]} >= 2 && ${#positional[@]} <= 4)) ||
-  usage_error "hacen falta al menos la URL y el inicio"
+  usage_error "a URL and a start time are required"
 
 url=${positional[0]}
 start_arg=${positional[1]}
 duration=${positional[2]:-5}
 out=${positional[3]:-clip_$(date +%Y%m%d_%H%M%S).mp4}
 
-[[ $url =~ ^https?:// ]] || usage_error "la URL tiene que empezar con http:// o https://"
-start=$(to_seconds "$start_arg") || usage_error "inicio inválido: '$start_arg' (usá 90, 1:30 o 1:02:30)"
+[[ $url =~ ^https?:// ]] || usage_error "the URL must start with http:// or https://"
+start=$(to_seconds "$start_arg") || usage_error "invalid start time: '$start_arg' (use 90, 1:30 or 1:02:30)"
 if ! [[ $duration =~ ^[0-9]+(\.[0-9]+)?$ ]] || ! awk -v d="$duration" 'BEGIN { exit !(d > 0) }'; then
-  usage_error "duración inválida: '$duration' (tiene que ser un número de segundos mayor que 0)"
+  usage_error "invalid duration: '$duration' (must be a number of seconds greater than 0)"
 fi
-[[ $margin =~ ^[0-9]+$ ]] || usage_error "margen inválido: '$margin' (tiene que ser un entero)"
+[[ $margin =~ ^[0-9]+$ ]] || usage_error "invalid margin: '$margin' (must be a whole number)"
 
 # Output: add .mp4 if there is no extension, never treat it as an ffmpeg option.
 [[ ${out##*/} == *.* ]] || out+=".mp4"
 [[ $out == -* ]] && out="./$out"
 out_dir=$(dirname -- "$out")
-[[ -d $out_dir ]] || die "no existe la carpeta '$out_dir'"
-[[ -w $out_dir ]] || die "no tenés permiso para escribir en '$out_dir'"
+[[ -d $out_dir ]] || die "directory '$out_dir' does not exist"
+[[ -w $out_dir ]] || die "no write permission in '$out_dir'"
 if [[ -e $out ]] && ((!force)); then
-  die "'$out' ya existe (usá --force para sobrescribirlo)"
+  die "'$out' already exists (use --force to overwrite it)"
 fi
 
 # --- Dependencies -----------------------------------------------------------
@@ -117,9 +117,9 @@ fi
 for cmd in yt-dlp ffmpeg ffprobe awk; do
   command -v "$cmd" >/dev/null 2>&1 && continue
   case $cmd in
-    yt-dlp) die "no encuentro yt-dlp; corré el install.sh de clip" ;;
-    ffmpeg | ffprobe) die "no encuentro $cmd; en Debian/Ubuntu: sudo apt install ffmpeg" ;;
-    *) die "no encuentro $cmd" ;;
+    yt-dlp) die "yt-dlp not found; run clip's install.sh" ;;
+    ffmpeg | ffprobe) die "$cmd not found; on Debian/Ubuntu/Mint: sudo apt install ffmpeg" ;;
+    *) die "$cmd not found" ;;
   esac
 done
 
@@ -145,12 +145,12 @@ yt-dlp --ignore-config --no-playlist -t mp4 \
   --download-sections "*${section_start}-${section_end}" \
   -o "$tmp/raw.%(ext)s" \
   "${ytdlp_extra[@]}" -- "$url" ||
-  die "yt-dlp falló (si antes andaba, probá actualizarlo con: yt-dlp -U)"
+  die "yt-dlp failed (if it used to work, try updating it: yt-dlp -U)"
 
 shopt -s nullglob
 raw=("$tmp"/raw.*)
 shopt -u nullglob
-((${#raw[@]} == 1)) || die "yt-dlp no dejó el archivo esperado"
+((${#raw[@]} == 1)) || die "yt-dlp did not leave the expected file"
 
 # Encode into $tmp first, so a failed or interrupted run never leaves a broken
 # file at the destination.
@@ -160,16 +160,16 @@ ffmpeg -hide_banner -loglevel error -nostdin -y \
   -c:v libx264 -crf 18 -preset veryfast -pix_fmt yuv420p \
   -c:a aac -b:a 192k -movflags +faststart \
   "$tmp/out.mp4" ||
-  die "ffmpeg no pudo cortar el clip"
+  die "ffmpeg could not cut the clip"
 
 # ffprobe prints "N/A" when the file has no frames (start past the end).
 clip_len=$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$tmp/out.mp4" 2>/dev/null || true)
 if ! [[ $clip_len =~ ^[0-9]+(\.[0-9]+)?$ ]] || ! awk -v l="$clip_len" 'BEGIN { exit !(l > 0.05) }'; then
-  die "el clip quedó vacío: ¿el inicio está después del final del video?"
+  die "the clip is empty: is the start time after the end of the video?"
 fi
 if awk -v l="$clip_len" -v d="$duration" 'BEGIN { exit !(l < d - 0.5) }'; then
-  printf '%s: aviso: el video termina antes; el clip dura %.1f s\n' "$PROG" "$clip_len" >&2
+  printf '%s: warning: the video ends early; the clip is %.1f s long\n' "$PROG" "$clip_len" >&2
 fi
 
 mv -f -- "$tmp/out.mp4" "$out"
-printf 'Listo: %s (%.1f s desde %s)\n' "$out" "$clip_len" "$start_arg"
+printf 'Done: %s (%.1f s from %s)\n' "$out" "$clip_len" "$start_arg"

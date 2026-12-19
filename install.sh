@@ -3,7 +3,8 @@
 #
 # Without asking, this script never:
 #   - edits a shell config file (.bashrc, .zshrc, ...); that takes --modify-path
-#   - uses sudo or installs system packages; it only tells you what is missing
+#   - uses sudo; missing system packages are installed only if you answer yes
+#     at the prompt or pass --install-deps (Debian/Ubuntu/Mint, via apt)
 #   - overwrites a file it did not install; that takes --force
 #
 # Everything it installs is recorded in ~/.local/share/clip/manifest, and
@@ -33,6 +34,8 @@ FORCE=0
 UNINSTALL=0
 SKIP_YTDLP=0
 SKIP_DENO=0
+INSTALL_DEPS=0
+missing_deps=()
 
 done_items=()
 unchanged_items=()
@@ -41,21 +44,24 @@ next_steps=()
 
 usage() {
   cat <<EOF
-Uso: ./install.sh [opciones]
+Usage: ./install.sh [options]
 
-Instala clip, yt-dlp y Deno en $BIN_DIR sin tocar tu configuración.
+Installs clip, yt-dlp and Deno into $BIN_DIR without touching your configuration.
+Missing system packages (curl, ffmpeg, ...) are offered for install through apt.
 
-Opciones:
-  -n, --dry-run       mostrar todo lo que haría, sin cambiar nada
-      --modify-path   agregar $BIN_DIR al PATH en el archivo de tu shell
-                      (un bloque marcado que --uninstall saca)
-      --bin-dir DIR   instalar en DIR en vez de $BIN_DIR
-      --skip-yt-dlp   no instalar yt-dlp
-      --skip-deno     no instalar Deno
-  -f, --force         reinstalar y reemplazar archivos aunque ya existan,
-                      incluso si no los instaló este script
-      --uninstall     sacar todo lo que instaló este script
-  -h, --help          mostrar esta ayuda
+Options:
+  -n, --dry-run       show everything that would be done, change nothing
+      --install-deps  install missing system packages with 'sudo apt install'
+                      without asking (otherwise it asks, or just tells you)
+      --modify-path   add $BIN_DIR to PATH in your shell's config file
+                      (a marked block that --uninstall removes)
+      --bin-dir DIR   install into DIR instead of $BIN_DIR
+      --skip-yt-dlp   do not install yt-dlp
+      --skip-deno     do not install Deno
+  -f, --force         reinstall and replace files even if they already exist,
+                      including ones this script did not install
+      --uninstall     remove everything this script installed
+  -h, --help          show this help
 EOF
 }
 
@@ -150,46 +156,76 @@ install_file() {
 # --- Checks -------------------------------------------------------------------
 
 preflight() {
-  [[ $(uname -s) == Linux ]] || die "este instalador es solo para Linux"
-  ((EUID != 0)) || die "no lo corras como root ni con sudo: instala todo en tu usuario"
-  [[ $BIN_DIR == /* ]] || die "--bin-dir tiene que ser una ruta absoluta"
-  local missing=()
-  has curl || missing+=(curl)
-  has sha256sum || missing+=(coreutils)
-  ((${#missing[@]} == 0)) || die "faltan programas para poder instalar: ${missing[*]}. $(package_hint "${missing[@]}")"
+  [[ $(uname -s) == Linux ]] || die "this installer only supports Linux"
+  ((EUID != 0)) || die "do not run this as root or with sudo: it installs everything in your user account (it calls sudo itself only for system packages)"
+  [[ $BIN_DIR == /* ]] || die "--bin-dir must be an absolute path"
+  has sha256sum || die "sha256sum not found. $(package_hint coreutils)"
 }
 
 package_hint() {
   if has apt-get; then
-    printf 'Instalalos con: sudo apt install %s' "$*"
+    printf 'Install with: sudo apt install %s' "$*"
   else
-    printf 'Instalalos con el gestor de paquetes de tu distro: %s' "$*"
+    printf "Install with your distro's package manager: %s" "$*"
   fi
 }
 
-check_runtime_deps() {
-  local missing=()
-  has ffmpeg && has ffprobe || missing+=(ffmpeg)
+# find_missing_deps: fill missing_deps with the system packages still needed
+find_missing_deps() {
+  missing_deps=()
+  has curl || missing_deps+=(curl)
+  { has ffmpeg && has ffprobe; } || missing_deps+=(ffmpeg)
   if ((!SKIP_DENO)) && ! has deno && ! has unzip && ! has python3; then
-    missing+=(unzip)
+    missing_deps+=(unzip)
   fi
-  if ((${#missing[@]})); then
-    next_steps+=("Faltan programas del sistema: ${missing[*]}. $(package_hint "${missing[@]}")")
+  return 0
+}
+
+# ensure_system_deps: offer to install missing packages through apt
+ensure_system_deps() {
+  local answer=n installed
+  find_missing_deps
+  ((${#missing_deps[@]})) || return 0
+
+  if has apt-get; then
+    if ((INSTALL_DEPS)); then
+      answer=y
+    elif ((!DRY_RUN)) && [[ -t 0 && -t 1 ]]; then
+      step "Missing system packages: ${missing_deps[*]}"
+      read -r -p "Install them now with 'sudo apt install ${missing_deps[*]}'? [y/N] " answer || answer=n
+    fi
   fi
+
+  if [[ $answer == [yY]* ]]; then
+    has sudo || die "sudo not found. As root, $(package_hint "${missing_deps[@]}" | sed 's/^I/i/'), then run ./install.sh again"
+    installed=${missing_deps[*]}
+    run sudo apt-get install -y -- "${missing_deps[@]}"
+    if ((!DRY_RUN)); then
+      find_missing_deps
+      ((${#missing_deps[@]} == 0)) || die "still missing after apt: ${missing_deps[*]}"
+    fi
+    done_items+=("system packages installed with apt: $installed")
+    return 0
+  fi
+
+  if ! has curl && ((!DRY_RUN)); then
+    die "curl is required to download yt-dlp and Deno. $(package_hint curl), or run ./install.sh --install-deps"
+  fi
+  next_steps+=("Missing system packages: ${missing_deps[*]}. $(package_hint "${missing_deps[@]}"), or run ./install.sh --install-deps")
 }
 
 # --- Components ---------------------------------------------------------------
 
 install_clip() {
   local src="$SCRIPT_DIR/bin/clip" target="$BIN_DIR/clip"
-  [[ -f $src ]] || die "no encuentro bin/clip al lado de install.sh. Cloná el repo y corré ./install.sh desde esa carpeta."
+  [[ -f $src ]] || die "bin/clip not found next to install.sh. Clone the repo and run ./install.sh from that folder."
 
   if [[ -e $target ]] && ! in_manifest "$target" && ((!FORCE)); then
-    warnings+=("Ya existe $target y no lo instaló este script: no lo toco (usá --force para reemplazarlo)")
+    warnings+=("$target already exists and was not installed by this script: leaving it alone (use --force to replace it)")
     return
   fi
   if [[ -e $target ]] && cmp -s -- "$src" "$target" && ((!FORCE)); then
-    unchanged_items+=("clip ya está al día en $target")
+    unchanged_items+=("clip is already up to date at $target")
     return
   fi
   install_file "$src" clip
@@ -198,7 +234,7 @@ install_clip() {
   local found
   found=$(command -v clip || true)
   if [[ -n $found && $found != "$target" ]]; then
-    warnings+=("Hay otro clip en $found que se usa antes que el nuevo: revisá el orden de tu PATH")
+    warnings+=("Another clip at $found comes first in your PATH: check your PATH order")
   fi
 }
 
@@ -218,19 +254,19 @@ ytdlp_asset() {
 install_ytdlp() {
   local target="$BIN_DIR/yt-dlp" found ver asset tag base expected
   if ((SKIP_YTDLP)); then
-    unchanged_items+=("yt-dlp: salteado (--skip-yt-dlp)")
+    unchanged_items+=("yt-dlp: skipped (--skip-yt-dlp)")
     return
   fi
 
   if [[ -e $target ]] && ((!FORCE)); then
     ver=$(tool_version "$target")
     if ! in_manifest "$target"; then
-      unchanged_items+=("yt-dlp: ya hay uno en $target (${ver:-versión desconocida}) que no instaló este script; no lo toco")
+      unchanged_items+=("yt-dlp: $target (${ver:-unknown version}) exists and was not installed by this script; leaving it alone")
     else
-      unchanged_items+=("yt-dlp ${ver:-} ya instalado; se actualiza con: yt-dlp -U")
+      unchanged_items+=("yt-dlp ${ver:-} already installed; update it with: yt-dlp -U")
     fi
     if ! version_ge "$ver" "$YTDLP_MIN_VERSION"; then
-      warnings+=("El yt-dlp de $target es anterior a $YTDLP_MIN_VERSION y puede fallar con YouTube: actualizalo con '$target -U'")
+      warnings+=("The yt-dlp at $target is older than $YTDLP_MIN_VERSION and may fail on YouTube: update it with '$target -U'")
     fi
     return
   fi
@@ -239,16 +275,16 @@ install_ytdlp() {
   if [[ -n $found && $found != "$target" ]] && ((!FORCE)); then
     ver=$(tool_version "$found")
     if version_ge "$ver" "$YTDLP_MIN_VERSION"; then
-      unchanged_items+=("yt-dlp: uso el que ya tenés en $found ($ver)")
+      unchanged_items+=("yt-dlp: using the one you already have at $found ($ver)")
       return
     fi
-    warnings+=("El yt-dlp de $found (${ver:-versión desconocida}) es viejo; instalo uno nuevo en $target. Para que se use ese, $BIN_DIR tiene que ir antes en el PATH")
+    warnings+=("The yt-dlp at $found (${ver:-unknown version}) is old; installing a new one at $target. For it to be used, $BIN_DIR must come first in your PATH")
   fi
 
-  asset=$(ytdlp_asset) || die "no hay binario de yt-dlp para esta arquitectura ($(uname -m)) y no hay Python 3.10 o más nuevo"
+  asset=$(ytdlp_asset) || die "no yt-dlp binary for this architecture ($(uname -m)) and no Python 3.10 or newer"
   if ! tag=$(latest_tag "$YTDLP_REPO"); then
-    ((DRY_RUN)) || die "no pude averiguar la última versión de yt-dlp (¿hay internet?)"
-    tag="(última)"
+    ((DRY_RUN)) || die "could not determine the latest yt-dlp version (is there internet access?)"
+    tag="(latest)"
   fi
   base="https://github.com/$YTDLP_REPO/releases/download/$tag"
   info "    yt-dlp $tag ($asset)"
@@ -256,17 +292,17 @@ install_ytdlp() {
   if ((DRY_RUN)); then
     run fetch "$base/$asset" "$WORK_DIR/$asset"
     run fetch "$base/SHA2-256SUMS" "$WORK_DIR/yt-dlp.SHA2-256SUMS"
-    info "    [dry-run] verificar el SHA-256 de $asset contra SHA2-256SUMS"
+    info "    [dry-run] verify the SHA-256 of $asset against SHA2-256SUMS"
   else
-    fetch "$base/$asset" "$WORK_DIR/$asset" || die "falló la descarga de $asset"
-    fetch "$base/SHA2-256SUMS" "$WORK_DIR/yt-dlp.SHA2-256SUMS" || die "falló la descarga de SHA2-256SUMS"
+    fetch "$base/$asset" "$WORK_DIR/$asset" || die "download of $asset failed"
+    fetch "$base/SHA2-256SUMS" "$WORK_DIR/yt-dlp.SHA2-256SUMS" || die "download of SHA2-256SUMS failed"
     expected=$(awk -v f="$asset" '{ n = $2; sub(/^\*/, "", n) } n == f { print $1; exit }' "$WORK_DIR/yt-dlp.SHA2-256SUMS")
-    [[ $expected =~ ^[0-9A-Fa-f]{64}$ ]] || die "no encontré el checksum de $asset en SHA2-256SUMS"
+    [[ $expected =~ ^[0-9A-Fa-f]{64}$ ]] || die "checksum for $asset not found in SHA2-256SUMS"
     verify_sha256 "$WORK_DIR/$asset" "$expected" ||
-      die "el SHA-256 de $asset no coincide con el publicado: no instalo nada"
+      die "SHA-256 of $asset does not match the published one: installing nothing"
   fi
   install_file "$WORK_DIR/$asset" yt-dlp
-  done_items+=("yt-dlp $tag → $target (verificado con SHA-256)")
+  done_items+=("yt-dlp $tag → $target (verified with SHA-256)")
 }
 
 deno_target() {
@@ -284,23 +320,23 @@ unzip_file() {
   elif has python3; then
     python3 -m zipfile -e "$1" "$2"
   else
-    die "hace falta unzip para instalar Deno. $(package_hint unzip)"
+    die "unzip is needed to install Deno. $(package_hint unzip)"
   fi
 }
 
 install_deno() {
   local target="$BIN_DIR/deno" found ver triple asset tag base expected
   if ((SKIP_DENO)); then
-    unchanged_items+=("Deno: salteado (--skip-deno)")
+    unchanged_items+=("Deno: skipped (--skip-deno)")
     return
   fi
 
   if [[ -e $target ]] && ((!FORCE)); then
     ver=$(tool_version "$target")
     if in_manifest "$target"; then
-      unchanged_items+=("Deno ${ver:-} ya instalado; se actualiza con: deno upgrade")
+      unchanged_items+=("Deno ${ver:-} already installed; update it with: deno upgrade")
     else
-      unchanged_items+=("Deno: ya hay uno en $target (${ver:-versión desconocida}) que no instaló este script; no lo toco")
+      unchanged_items+=("Deno: $target (${ver:-unknown version}) exists and was not installed by this script; leaving it alone")
     fi
     return
   fi
@@ -308,15 +344,15 @@ install_deno() {
   found=$(command -v deno || true)
   if [[ -n $found && $found != "$target" ]] && ((!FORCE)); then
     ver=$(tool_version "$found")
-    unchanged_items+=("Deno: uso el que ya tenés en $found (${ver:-versión desconocida}); si yt-dlp avisa que es viejo: deno upgrade")
+    unchanged_items+=("Deno: using the one you already have at $found (${ver:-unknown version}); if yt-dlp says it is too old: deno upgrade")
     return
   fi
 
-  triple=$(deno_target) || die "no hay binario de Deno para esta arquitectura ($(uname -m))"
+  triple=$(deno_target) || die "no Deno binary for this architecture ($(uname -m))"
   asset="deno-$triple.zip"
   if ! tag=$(latest_tag "$DENO_REPO"); then
-    ((DRY_RUN)) || die "no pude averiguar la última versión de Deno (¿hay internet?)"
-    tag="(última)"
+    ((DRY_RUN)) || die "could not determine the latest Deno version (is there internet access?)"
+    tag="(latest)"
   fi
   base="https://github.com/$DENO_REPO/releases/download/$tag"
   info "    Deno $tag ($asset)"
@@ -324,20 +360,20 @@ install_deno() {
   if ((DRY_RUN)); then
     run fetch "$base/$asset" "$WORK_DIR/$asset"
     run fetch "$base/$asset.sha256sum" "$WORK_DIR/$asset.sha256sum"
-    info "    [dry-run] verificar el SHA-256 y descomprimir"
+    info "    [dry-run] verify the SHA-256 and unzip"
   else
-    fetch "$base/$asset" "$WORK_DIR/$asset" || die "falló la descarga de $asset"
-    fetch "$base/$asset.sha256sum" "$WORK_DIR/$asset.sha256sum" || die "falló la descarga de $asset.sha256sum"
+    fetch "$base/$asset" "$WORK_DIR/$asset" || die "download of $asset failed"
+    fetch "$base/$asset.sha256sum" "$WORK_DIR/$asset.sha256sum" || die "download of $asset.sha256sum failed"
     expected=$(grep -oiE '(^|[^0-9a-f])[0-9a-f]{64}([^0-9a-f]|$)' "$WORK_DIR/$asset.sha256sum" | grep -oiE '[0-9a-f]{64}' | head -n1 || true)
-    [[ -n $expected ]] || die "no encontré el checksum en $asset.sha256sum"
+    [[ -n $expected ]] || die "checksum not found in $asset.sha256sum"
     verify_sha256 "$WORK_DIR/$asset" "$expected" ||
-      die "el SHA-256 de $asset no coincide con el publicado: no instalo nada"
+      die "SHA-256 of $asset does not match the published one: installing nothing"
     mkdir -p -- "$WORK_DIR/deno"
     unzip_file "$WORK_DIR/$asset" "$WORK_DIR/deno"
-    [[ -f $WORK_DIR/deno/deno ]] || die "el zip de Deno no trae el ejecutable esperado"
+    [[ -f $WORK_DIR/deno/deno ]] || die "the Deno zip does not contain the expected executable"
   fi
   install_file "$WORK_DIR/deno/deno" deno
-  done_items+=("Deno $tag → $target (verificado con SHA-256)")
+  done_items+=("Deno $tag → $target (verified with SHA-256)")
 }
 
 # --- PATH ---------------------------------------------------------------------
@@ -389,22 +425,22 @@ path_block() {
 modify_path() {
   local rc
   if bin_dir_in_path; then
-    unchanged_items+=("PATH: $BIN_DIR ya está en tu PATH, no hace falta tocar ningún archivo")
+    unchanged_items+=("PATH: $BIN_DIR is already in your PATH, no file needs editing")
     return
   fi
   if ! rc=$(shell_rc); then
-    warnings+=("No sé editar la configuración de '$(shell_name)': agregá $BIN_DIR al PATH a mano")
+    warnings+=("Do not know how to edit the config of '$(shell_name)': add $BIN_DIR to your PATH by hand")
     return
   fi
   [[ $BIN_DIR =~ ^[A-Za-z0-9._/@+-]+$ ]] ||
-    die "--modify-path no acepta rutas con espacios o símbolos raros: $BIN_DIR"
+    die "--modify-path does not accept paths with spaces or unusual characters: $BIN_DIR"
 
   if [[ -f $rc ]] && grep -qxF -- "$MARK_BEGIN" "$rc"; then
-    unchanged_items+=("PATH: el bloque de clip ya estaba en $rc")
+    unchanged_items+=("PATH: the clip block is already in $rc")
     return
   fi
 
-  step "Agregando este bloque al final de $rc:"
+  step "Appending this block to the end of $rc:"
   path_block | sed 's/^/    /'
   if ((!DRY_RUN)); then
     mkdir -p -- "$(dirname -- "$rc")"
@@ -415,23 +451,23 @@ modify_path() {
     path_block >>"$rc"
   fi
   manifest_add "rc $rc"
-  done_items+=("PATH: bloque agregado a $rc")
-  next_steps+=("Abrí una terminal nueva para que tome el PATH")
+  done_items+=("PATH: block added to $rc")
+  next_steps+=("Open a new terminal so the PATH change takes effect")
 }
 
 path_advice() {
   local dir rc
   dir=$(bin_dir_expr)
-  next_steps+=("$BIN_DIR no está en tu PATH, así que todavía no vas a poder escribir 'clip'. Elegí una:")
+  next_steps+=("$BIN_DIR is not in your PATH, so you cannot type 'clip' yet. Pick one:")
   if [[ $BIN_DIR == "$HOME/.local/bin" && -f $HOME/.profile ]] && grep -q '\.local/bin' "$HOME/.profile"; then
-    next_steps+=("  - Cerrá sesión y volvé a entrar: tu ~/.profile ya agrega ~/.local/bin cuando la carpeta existe")
+    next_steps+=("  - Log out and back in: your ~/.profile already adds ~/.local/bin when the folder exists")
   fi
   if [[ $(shell_name) == fish ]]; then
-    next_steps+=("  - En fish, corré: fish_add_path $BIN_DIR")
+    next_steps+=("  - In fish, run: fish_add_path $BIN_DIR")
   elif rc=$(shell_rc); then
-    next_steps+=("  - Agregá esta línea al final de $rc:  export PATH=\"$dir:\$PATH\"")
+    next_steps+=("  - Add this line to the end of $rc:  export PATH=\"$dir:\$PATH\"")
   fi
-  next_steps+=("  - O dejá que lo haga el instalador: ./install.sh --modify-path")
+  next_steps+=("  - Or let the installer do it: ./install.sh --modify-path")
 }
 
 # --- Uninstall ----------------------------------------------------------------
@@ -441,7 +477,7 @@ remove_block() {
   local real tmpf
   real=$(readlink -f -- "$1")
   if ((DRY_RUN)); then
-    info "    [dry-run] sacar el bloque de clip de $1"
+    info "    [dry-run] remove the clip block from $1"
     return
   fi
   tmpf=$(mktemp -- "$real.clip-XXXXXX")
@@ -457,10 +493,10 @@ remove_block() {
 uninstall() {
   local line kind target
   if [[ ! -f $MANIFEST ]]; then
-    info "No hay nada que desinstalar: no existe $MANIFEST"
+    info "Nothing to uninstall: $MANIFEST does not exist"
     return
   fi
-  step "Desinstalando lo que registró $MANIFEST"
+  step "Uninstalling what $MANIFEST recorded"
   while IFS= read -r line || [[ -n $line ]]; do
     kind=${line%% *}
     target=${line#* }
@@ -469,25 +505,25 @@ uninstall() {
       file)
         # Only ever delete files with the names this script installs.
         [[ " $OWNED_NAMES " == *" ${target##*/} "* ]] || {
-          warnings+=("Ignoré una entrada rara del manifest: $line")
+          warnings+=("Ignored an odd manifest entry: $line")
           continue
         }
         if [[ -e $target || -L $target ]]; then
           run rm -f -- "$target"
-          done_items+=("borrado $target")
+          done_items+=("removed $target")
         fi
         ;;
       rc)
         if [[ -f $target ]] && grep -qxF -- "$MARK_BEGIN" "$target"; then
           remove_block "$target"
-          done_items+=("sacado el bloque del PATH de $target")
+          done_items+=("removed the PATH block from $target")
         fi
         ;;
     esac
   done <"$MANIFEST"
   run rm -f -- "$MANIFEST"
   run rmdir --ignore-fail-on-non-empty -- "$DATA_DIR"
-  next_steps+=("Si querés, borrá también la caché de yt-dlp: rm -rf ~/.cache/yt-dlp")
+  next_steps+=("Optionally, also delete the yt-dlp cache: rm -rf ~/.cache/yt-dlp")
 }
 
 # --- Summary ------------------------------------------------------------------
@@ -508,14 +544,14 @@ print_list() {
 
 summary() {
   local prefix=""
-  ((DRY_RUN)) && prefix="(dry-run, no se hizo) "
-  print_list "${prefix}Hecho:" "${done_items[@]}"
-  print_list "Sin cambios:" "${unchanged_items[@]}"
+  ((DRY_RUN)) && prefix="(dry-run, nothing was done) "
+  print_list "${prefix}Done:" "${done_items[@]}"
+  print_list "Unchanged:" "${unchanged_items[@]}"
   if ((${#warnings[@]})); then
-    printf '\n%sAvisos:%s\n' "$c_yellow" "$c_reset"
+    printf '\n%sWarnings:%s\n' "$c_yellow" "$c_reset"
     printf '  - %s\n' "${warnings[@]}"
   fi
-  print_list "Te falta:" "${next_steps[@]}"
+  print_list "Still to do:" "${next_steps[@]}"
   printf '\n'
 }
 
@@ -525,9 +561,10 @@ parse_args() {
   while (($#)); do
     case $1 in
       -n | --dry-run) DRY_RUN=1 ;;
+      --install-deps) INSTALL_DEPS=1 ;;
       --modify-path) MODIFY_PATH=1 ;;
       --bin-dir)
-        (($# >= 2)) || die "falta el valor de --bin-dir"
+        (($# >= 2)) || die "missing value for --bin-dir"
         BIN_DIR=${2%/}
         shift
         ;;
@@ -537,7 +574,7 @@ parse_args() {
       -f | --force) FORCE=1 ;;
       --uninstall) UNINSTALL=1 ;;
       -h | --help) usage; exit 0 ;;
-      *) die "opción desconocida: $1 (mirá ./install.sh --help)" ;;
+      *) die "unknown option: $1 (see ./install.sh --help)" ;;
     esac
     shift
   done
@@ -546,7 +583,7 @@ parse_args() {
 main() {
   parse_args "$@"
   preflight
-  ((DRY_RUN)) && info "Modo prueba (--dry-run): no se cambia ningún archivo."
+  ((DRY_RUN)) && info "Dry run (--dry-run): no files will be changed."
 
   if ((UNINSTALL)); then
     uninstall
@@ -555,9 +592,9 @@ main() {
   fi
 
   [[ -f $SCRIPT_DIR/bin/clip ]] ||
-    die "no encuentro bin/clip al lado de install.sh. Cloná el repo y corré ./install.sh desde esa carpeta."
-  step "Instalando en $BIN_DIR"
-  check_runtime_deps
+    die "bin/clip not found next to install.sh. Clone the repo and run ./install.sh from that folder."
+  step "Installing into $BIN_DIR"
+  ensure_system_deps
   WORK_DIR=$(mktemp -d "${TMPDIR:-/tmp}/clip-install.XXXXXXXX")
   trap 'rm -rf -- "$WORK_DIR"' EXIT
   [[ -d $BIN_DIR ]] || run mkdir -p -- "$BIN_DIR"
