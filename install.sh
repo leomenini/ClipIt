@@ -47,7 +47,7 @@ usage() {
 Usage: ./install.sh [options]
 
 Installs clip, yt-dlp and Deno into $BIN_DIR without touching your configuration.
-Missing system packages (curl, ffmpeg, ...) are offered for install through apt.
+Missing system packages (curl, ca-certificates, ffmpeg, ...) are offered for install through apt.
 
 Options:
   -n, --dry-run       show everything that would be done, change nothing
@@ -174,6 +174,7 @@ package_hint() {
 find_missing_deps() {
   missing_deps=()
   has curl || missing_deps+=(curl)
+  [[ -r /etc/ssl/certs/ca-certificates.crt ]] || missing_deps+=(ca-certificates)
   { has ffmpeg && has ffprobe; } || missing_deps+=(ffmpeg)
   if ((!SKIP_DENO)) && ! has deno && ! has unzip && ! has python3; then
     missing_deps+=(unzip)

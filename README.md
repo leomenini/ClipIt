@@ -10,6 +10,15 @@ Only download content you have the right to download. Check the terms of the sit
 
 ## Install
 
+On a fresh Debian/Ubuntu/Mint, get `git` first (the installer cannot, since you need it to clone it):
+
+```bash
+sudo apt update
+sudo apt install git
+```
+
+Then:
+
 ```bash
 git clone https://github.com/leomenini/REPO_NAME.git   # repo name still undecided
 cd REPO_NAME
@@ -26,19 +35,23 @@ Only `git clone` + `./install.sh` is supported. Piping the script into bash (`cu
 
 | Dependency | What for | Installed by |
 | --- | --- | --- |
+| `git` | cloning this repo | you (`sudo apt install git`) |
 | `curl` | downloading yt-dlp and Deno | `apt` (see below) |
+| `ca-certificates` | trusting HTTPS connections to GitHub | `apt` (see below) |
 | `ffmpeg` (includes `ffprobe`) | cutting and encoding | `apt` (see below) |
 | `unzip` | unpacking Deno; only needed if there is no `python3` (which falls back to `python3 -m zipfile`) | `apt` (see below) |
 | `yt-dlp` | downloading the video section | `install.sh` (official release binary) |
 | Deno | JavaScript runtime that YouTube downloads need | `install.sh` (official release binary) |
 | `python3` >= 3.10 | optional: picks the lighter yt-dlp build | already on Debian/Ubuntu/Mint |
 
-**System packages.** If `curl`, `ffmpeg` or `unzip` are missing, the installer lists them and asks `Install them now with 'sudo apt install ...'? [y/N]`. Say `y` and it runs that command (it is the only time it uses `sudo`). To skip the question use `./install.sh --install-deps`. When it cannot ask (no terminal), it prints the exact `sudo apt install ...` line instead. You can always install them yourself first:
+**System packages.** If `curl`, `ca-certificates`, `ffmpeg` or `unzip` are missing, the installer lists them and asks `Install them now with 'sudo apt install ...'? [y/N]`. Say `y` and it runs that command (it is the only time it uses `sudo`). To skip the question use `./install.sh --install-deps`. When it cannot ask (no terminal), it prints the exact `sudo apt install ...` line instead. You can always install them yourself first:
 
 ```bash
 sudo apt update
-sudo apt install curl ffmpeg unzip
+sudo apt install curl ca-certificates ffmpeg unzip
 ```
+
+`sudo` is not installed if you set a root password during the Debian install. In that case the installer stops and tells you to run the `apt install` line as root (`su -`), then run `./install.sh` again. Also run `sudo apt update` first on a very fresh system, since the installer does not refresh the package lists.
 
 **yt-dlp and Deno** are downloaded from their official GitHub releases and checked against the SHA-256 sums published in the same release. If you already have a recent yt-dlp (>= 2025.11.12) or any Deno elsewhere in your `PATH`, the installer reuses it.
 
@@ -107,7 +120,11 @@ install.sh      installer / uninstaller
 bin/clip        the tool (bash)
 ```
 
-Planned: `tests/`, `.github/workflows/ci.yml`, `LICENSE`.
+Planned: `tests/`, `.github/workflows/ci.yml`.
+
+## License
+
+[MIT](LICENSE)
 
 ## Development notes
 
@@ -158,7 +175,7 @@ Gotchas:
 
 1. Repo name (undecided).
 2. `tests/` (bats-core or plain bash) + GitHub Actions: shellcheck + tests on `ubuntu-latest`.
-3. `LICENSE` (yt-dlp is Unlicense). No copyrighted example URLs anywhere in the docs: the 2020 DMCA notice against youtube-dl cited test URLs of songs.
+3. No copyrighted example URLs anywhere in the docs: the 2020 DMCA notice against youtube-dl cited test URLs of songs.
 4. Optional GPG check of `SHA2-256SUMS.sig` for yt-dlp (key: `public.key` in the yt-dlp repo, to be confirmed).
 5. Real-network run on Debian 13: `./install.sh --dry-run`, then `./install.sh`.
 6. Maybe: musl (`yt-dlp_musllinux`), real zsh/fish runs.
