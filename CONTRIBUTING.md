@@ -8,6 +8,7 @@ Thanks for helping. This file covers the layout, the design decisions behind the
 install.sh      installer / uninstaller
 bin/clip        the tool (bash)
 man/clip.1      man page (plain man(7), no build step)
+docs/           README demo (demo.gif, recorded from demo.tape with vhs)
 tests/          offline test scripts (plain bash)
 .github/        CI workflow
 ```
