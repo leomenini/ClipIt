@@ -3,7 +3,7 @@
 #
 # yt-dlp fetches only the needed section plus a safety margin (no re-encode,
 # so audio stays intact), then ffmpeg cuts it frame-accurately and encodes
-# H.264 + AAC, which plays everywhere (browsers, phones, WhatsApp).
+# H.264 + AAC, which plays almost everywhere.
 
 set -euo pipefail
 

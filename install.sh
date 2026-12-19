@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# install.sh: install clip, yt-dlp and Deno into ~/.local/bin.
+# install.sh: install clip, yt-dlp and Deno into ~/.local/bin, and the clip man
+# page into ~/.local/share/man/man1.
 #
 # Without asking, this script never:
 #   - edits a shell config file (.bashrc, .zshrc, ...); that takes --modify-path
@@ -20,12 +21,13 @@ readonly YTDLP_MIN_VERSION="2025.11.12" # first release with JS runtime (EJS) su
 readonly DENO_REPO="denoland/deno"
 readonly MARK_BEGIN="# >>> clip installer >>>"
 readonly MARK_END="# <<< clip installer <<<"
-readonly OWNED_NAMES="clip yt-dlp deno clip-installer.fish" # the only files --uninstall may delete
+readonly OWNED_NAMES="clip yt-dlp deno clip-installer.fish clip.1" # the only files --uninstall may delete
 
 SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]:-.}")" && pwd)
 BIN_DIR="$HOME/.local/bin"
 DATA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/clip"
 MANIFEST="$DATA_DIR/manifest"
+MAN_DIR="" # set in main, after --bin-dir is known
 WORK_DIR=""
 
 DRY_RUN=0
@@ -238,6 +240,32 @@ install_clip() {
   if [[ -n $found && $found != "$target" ]]; then
     warnings+=("Another clip at $found comes first in your PATH: check your PATH order")
   fi
+}
+
+# man_dir: where the man page goes. man-db maps each <prefix>/bin in PATH to
+# <prefix>/share/man, so `man clip` works without touching MANPATH.
+man_dir() {
+  if [[ $BIN_DIR == */bin ]]; then
+    printf '%s/share/man/man1' "${BIN_DIR%/bin}"
+  else
+    printf '%s/man/man1' "${XDG_DATA_HOME:-$HOME/.local/share}"
+  fi
+}
+
+install_man() {
+  local src="$SCRIPT_DIR/man/clip.1" target="$MAN_DIR/clip.1"
+  if [[ -e $target ]] && ! in_manifest "$target" && ((!FORCE)); then
+    warnings+=("$target already exists and was not installed by this script: leaving it alone (use --force to replace it)")
+    return
+  fi
+  if [[ -e $target ]] && cmp -s -- "$src" "$target" && ((!FORCE)); then
+    unchanged_items+=("man page is already up to date at $target")
+    return
+  fi
+  [[ -d $MAN_DIR ]] || run mkdir -p -- "$MAN_DIR"
+  run install -m 0644 -- "$src" "$target"
+  manifest_add "file $target"
+  done_items+=("man page → $target (read it with: man clip)")
 }
 
 ytdlp_asset() {
@@ -529,6 +557,10 @@ uninstall() {
         if [[ -e $target || -L $target ]]; then
           run rm -f -- "$target"
           done_items+=("removed $target")
+          # Drop man1 and man too if the man page was all they held.
+          if [[ ${target##*/} == clip.1 ]]; then
+            run rmdir --ignore-fail-on-non-empty -- "${target%/*}" "${target%/*/*}"
+          fi
         fi
         ;;
       rc)
@@ -615,8 +647,8 @@ main() {
     return
   fi
 
-  [[ -f $SCRIPT_DIR/bin/clip ]] ||
-    die "bin/clip not found next to install.sh. Clone the repo and run ./install.sh from that folder."
+  [[ -f $SCRIPT_DIR/bin/clip && -f $SCRIPT_DIR/man/clip.1 ]] ||
+    die "bin/clip or man/clip.1 not found next to install.sh. Clone the repo and run ./install.sh from that folder."
   step "Installing into $BIN_DIR"
   ensure_system_deps
   WORK_DIR=$(mktemp -d "${TMPDIR:-/tmp}/clip-install.XXXXXXXX")
@@ -625,7 +657,9 @@ main() {
   trap 'exit 143' TERM
   [[ -d $BIN_DIR ]] || run mkdir -p -- "$BIN_DIR"
 
+  MAN_DIR=$(man_dir)
   install_clip
+  install_man
   install_ytdlp
   install_deno
 

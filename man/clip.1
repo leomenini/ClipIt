@@ -1,0 +1,139 @@
+.TH CLIP 1 "December 2026" "clip 0.1.0" "User Commands"
+.SH NAME
+clip \- cut an exact short clip of an online video as MP4
+.SH SYNOPSIS
+.B clip
+.RI [ options ]
+.I URL START
+.RI [ DURATION ]
+.RI [ OUTPUT ]
+.RB [ \-\-
+.IR yt-dlp-options ]
+.SH DESCRIPTION
+.B clip
+downloads only the needed section of a video with
+.BR yt-dlp (1),
+plus a safety margin, without re-encoding.
+Then
+.BR ffmpeg (1)
+cuts it at the exact frame and encodes it as H.264 video and AAC audio
+in an MP4 file that plays almost everywhere.
+.PP
+The clip is encoded in a temporary folder and moved to
+.I OUTPUT
+only when it is complete, so a failed or interrupted run never leaves a
+broken file behind.
+.SH ARGUMENTS
+.TP
+.I URL
+Link to the video, starting with
+.B http://
+or
+.BR https:// .
+Quote it, since links often contain characters the shell interprets.
+.TP
+.I START
+Where the clip starts: seconds
+.RB ( 90 ),
+minutes and seconds
+.RB ( 1:30 )
+or hours, minutes and seconds
+.RB ( 1:02:30 ).
+Decimals are allowed
+.RB ( 1:30.5 ).
+Minutes and seconds after the first field must be below 60.
+.TP
+.I DURATION
+Length of the clip in seconds, decimals allowed.
+Default: 5.
+.TP
+.I OUTPUT
+Output file.
+If it has no extension,
+.B .mp4
+is added; any extension other than
+.B .mp4
+is refused.
+If it is an existing folder, the clip is saved inside it with the default name.
+Default:
+.BI clip_ YYYYMMDD _ HHMMSS .mp4
+in the current folder.
+.SH OPTIONS
+.TP
+.BR \-m ", " \-\-margin " " \fISEC\fR
+Extra whole seconds downloaded before and after the clip.
+Default: 10.
+.TP
+.BR \-f ", " \-\-force
+Overwrite
+.I OUTPUT
+if it already exists.
+.TP
+.BR \-h ", " \-\-help
+Show a short help and exit.
+.TP
+.BR \-V ", " \-\-version
+Show the version and exit.
+.TP
+.B \-\-
+Everything after it is passed to
+.B yt-dlp
+unchanged.
+.B clip
+runs
+.B yt-dlp
+with
+.BR \-\-ignore\-config ,
+so your own yt-dlp configuration is not used; pass options here instead.
+.SH EXIT STATUS
+.TP
+.B 0
+Success.
+.TP
+.B 1
+Runtime error: download or encoding failed, output already exists,
+output folder missing or not writable, or the clip came out empty.
+.TP
+.B 2
+Usage error: wrong arguments.
+.TP
+.B 130
+Interrupted with Ctrl+C.
+.TP
+.B 143
+Terminated (SIGTERM).
+.SH EXAMPLES
+Five seconds starting at 1:30, with the default file name:
+.PP
+.RS
+.EX
+clip "https://example.com/watch?v=ID" 1:30
+.EE
+.RE
+.PP
+Eight seconds starting at 1:30, saved as
+.BR goal.mp4 :
+.PP
+.RS
+.EX
+clip "https://example.com/watch?v=ID" 1:30 8 goal.mp4
+.EE
+.RE
+.PP
+A video that needs you to be logged in, using Firefox's cookies:
+.PP
+.RS
+.EX
+clip "https://example.com/watch?v=ID" 1:30 8 \-\- \-\-cookies\-from\-browser firefox
+.EE
+.RE
+.SH NOTES
+If downloads suddenly fail, update yt-dlp first:
+.BR "yt-dlp \-U" .
+Only download content you have the right to download.
+.SH SEE ALSO
+.BR yt-dlp (1),
+.BR ffmpeg (1),
+.BR ffprobe (1)
+.PP
+Project page: https://github.com/leomenini/ClipIt
