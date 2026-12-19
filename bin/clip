@@ -162,7 +162,9 @@ trap 'exit 143' TERM
 
 # --ignore-config: the user's yt-dlp config (output templates, -x, ...) must not
 # change what lands in $tmp. Extra options go through "--" instead.
-yt-dlp --ignore-config --no-playlist -t mp4 \
+printf 'Downloading %s-%s s of the video...\n' "$section_start" "$section_end"
+yt-dlp --ignore-config --no-playlist -t mp4 --quiet --progress \
+  --downloader-args 'ffmpeg:-hide_banner -loglevel error' \
   --download-sections "*${section_start}-${section_end}" \
   -o "$tmp/raw.%(ext)s" \
   "${ytdlp_extra[@]}" -- "$url" ||
@@ -176,6 +178,7 @@ shopt -u nullglob
 # Encode into $tmp first, so a failed or interrupted run never leaves a broken
 # file at the destination. 0:V (capital) skips embedded cover images; the scale
 # filter rounds odd sizes down to even, which yuv420p needs (a no-op otherwise).
+printf 'Cutting %s s at %s...\n' "$duration" "$start_arg"
 ffmpeg -hide_banner -loglevel error -nostdin -y \
   -ss "$offset" -i "${raw[0]}" -t "$duration" \
   -map 0:V:0 -map '0:a:0?' \
