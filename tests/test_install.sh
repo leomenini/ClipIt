@@ -90,6 +90,19 @@ printf '# tampered\n' >>"$BAD_FIXTURES/yt-dlp"
 printf '# tampered\n' >>"$BAD_FIXTURES/yt-dlp_linux"
 printf '# tampered\n' >>"$BAD_FIXTURES/yt-dlp_linux_aarch64"
 
+# Build an isolated system bin dir so host yt-dlp, deno, or clip binaries in
+# /usr/local/bin or /usr/bin cannot leak into install.sh tests.
+SYS_BIN="$TMP/sys-bin"
+mkdir -p -- "$SYS_BIN"
+for cmd in \
+  awk bash chmod cmp cp curl dirname env ffmpeg ffprobe grep head install \
+  mkdir mktemp mv od python3 readlink rm rmdir sed sha256sum sort tail \
+  touch tr uname unzip; do
+  if cmd_path=$(type -P "$cmd"); then
+    ln -s -- "$cmd_path" "$SYS_BIN/$cmd"
+  fi
+done
+
 # Helper: run install.sh in a clean sandboxed HOME with stubbed network calls.
 # Usage: run_installer SANDBOX_DIR FIXTURE_DIR [install.sh args...]
 run_installer() {
@@ -99,8 +112,8 @@ run_installer() {
     export HOME="$sb/home"
     export XDG_DATA_HOME="$HOME/.local/share"
     export XDG_CONFIG_HOME="$HOME/.config"
-    # Ensure $HOME/.local/bin is not in PATH unless caller added it via SB_EXTRA_PATH
-    export PATH="${SB_PATH:-/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin}"
+    # Isolated PATH: only explicit system tools (never host yt-dlp/deno/clip)
+    export PATH="${SB_PATH:-$SYS_BIN}"
     if [[ ${SB_UNSET_SHELL:-0} == 1 ]]; then
       unset SHELL
     else
@@ -266,7 +279,7 @@ test_reuses_existing_recent_ytdlp() {
   mkdir -p -- "$ext_bin"
   cp "$FIXTURES/yt-dlp" "$ext_bin/yt-dlp"
 
-  out=$(SB_PATH="$ext_bin:/usr/local/bin:/usr/bin:/bin" run_installer "$sb" "$FIXTURES")
+  out=$(SB_PATH="$ext_bin:$SYS_BIN" run_installer "$sb" "$FIXTURES")
   assert_contains "$out" "using the one you already have" "reused recent yt-dlp"
   [[ ! -e $sb/home/.local/bin/yt-dlp ]] || { fail "installed duplicate yt-dlp"; return 1; }
   pass "reuses recent yt-dlp already in PATH"
@@ -277,7 +290,7 @@ test_unset_shell_and_piped_stdin() {
   sb=$(new_sandbox)
   SB_UNSET_SHELL=1 run_installer "$sb" "$FIXTURES" --dry-run >/dev/null
 
-  if out=$(cd /tmp && HOME="$sb/home" bash <"$ROOT/install.sh" 2>&1); then
+  if out=$(cd /tmp && HOME="$sb/home" PATH="$SYS_BIN" bash <"$ROOT/install.sh" 2>&1); then
     fail "piped install.sh from /tmp should have failed"
     return 1
   fi

@@ -244,7 +244,7 @@ test_bounds_and_locale() {
 
   # Comma-decimal locale (es_AR) must not break printf/awk. Without the locale
   # installed it silently falls back to C and proves nothing, so CI must have it.
-  if ! locale -a 2>/dev/null | grep -qix 'es_AR\.utf-\?8'; then
+  if ! grep -qix 'es_AR\.utf-\?8' < <(locale -a 2>/dev/null); then
     if [[ -n ${CI:-} ]]; then
       fail "es_AR.UTF-8 locale missing on CI (run: sudo locale-gen es_AR.UTF-8)"
       return 1
