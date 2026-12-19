@@ -1,0 +1,175 @@
+#!/usr/bin/env bash
+# clip: download an exact, short clip of an online video as MP4.
+#
+# yt-dlp fetches only the needed section plus a safety margin (no re-encode,
+# so audio stays intact), then ffmpeg cuts it frame-accurately and encodes
+# H.264 + AAC, which plays everywhere (browsers, phones, WhatsApp).
+
+set -euo pipefail
+
+readonly VERSION="0.1.0"
+readonly PROG="${0##*/}"
+
+usage() {
+  cat <<EOF
+Uso: $PROG [opciones] URL INICIO [DURACION] [SALIDA] [-- opciones de yt-dlp]
+
+Baja un clip exacto de un video y lo guarda en MP4 (H.264 + AAC).
+
+  URL        link del video, entre comillas
+  INICIO     segundos (90), mm:ss (1:30) o hh:mm:ss (1:02:30); acepta decimales (1:30.5)
+  DURACION   segundos; por defecto 5
+  SALIDA     archivo de salida; por defecto clip_AAAAMMDD_HHMMSS.mp4
+
+Opciones:
+  -m, --margin SEG   segundos extra que se bajan antes y después del clip (por defecto 10)
+  -f, --force        sobrescribir SALIDA si ya existe
+  -h, --help         mostrar esta ayuda
+  -V, --version      mostrar la versión
+
+Lo que va después de -- se le pasa a yt-dlp tal cual. Por ejemplo, para un
+video que pide iniciar sesión:
+  $PROG "URL" 1:30 8 -- --cookies-from-browser firefox
+
+Ejemplos:
+  $PROG "URL" 1:30              5 segundos desde 1:30
+  $PROG "URL" 1:30 8 gol.mp4    8 segundos desde 1:30, guardado como gol.mp4
+EOF
+}
+
+die() {
+  printf '%s: %s\n' "$PROG" "$*" >&2
+  exit 1
+}
+
+usage_error() {
+  printf '%s: %s\n' "$PROG" "$*" >&2
+  printf "Probá '%s --help'.\n" "$PROG" >&2
+  exit 2
+}
+
+# to_seconds TIME: print TIME (SS, MM:SS or HH:MM:SS, optional decimals) in
+# seconds. Fails if the format is wrong or a minutes/seconds field is >= 60.
+to_seconds() {
+  [[ $1 =~ ^[0-9]+(:[0-9]+){0,2}(\.[0-9]+)?$ ]] || return 1
+  awk -F: '{
+    s = 0
+    for (i = 1; i <= NF; i++) {
+      if (i > 1 && $i + 0 >= 60) exit 1
+      s = s * 60 + $i
+    }
+    printf "%.3f\n", s
+  }' <<<"$1"
+}
+
+# --- Arguments --------------------------------------------------------------
+
+margin=10
+force=0
+positional=()
+ytdlp_extra=()
+
+while (($#)); do
+  case $1 in
+    -h | --help) usage; exit 0 ;;
+    -V | --version) printf '%s %s\n' "$PROG" "$VERSION"; exit 0 ;;
+    -f | --force) force=1 ;;
+    -m | --margin)
+      (($# >= 2)) || usage_error "falta el valor de $1"
+      margin=$2
+      shift
+      ;;
+    --margin=*) margin=${1#*=} ;;
+    --) shift; ytdlp_extra=("$@"); break ;;
+    -?*) usage_error "opción desconocida: $1" ;;
+    *) positional+=("$1") ;;
+  esac
+  shift
+done
+
+((${#positional[@]} >= 2 && ${#positional[@]} <= 4)) ||
+  usage_error "hacen falta al menos la URL y el inicio"
+
+url=${positional[0]}
+start_arg=${positional[1]}
+duration=${positional[2]:-5}
+out=${positional[3]:-clip_$(date +%Y%m%d_%H%M%S).mp4}
+
+[[ $url =~ ^https?:// ]] || usage_error "la URL tiene que empezar con http:// o https://"
+start=$(to_seconds "$start_arg") || usage_error "inicio inválido: '$start_arg' (usá 90, 1:30 o 1:02:30)"
+if ! [[ $duration =~ ^[0-9]+(\.[0-9]+)?$ ]] || ! awk -v d="$duration" 'BEGIN { exit !(d > 0) }'; then
+  usage_error "duración inválida: '$duration' (tiene que ser un número de segundos mayor que 0)"
+fi
+[[ $margin =~ ^[0-9]+$ ]] || usage_error "margen inválido: '$margin' (tiene que ser un entero)"
+
+# Output: add .mp4 if there is no extension, never treat it as an ffmpeg option.
+[[ ${out##*/} == *.* ]] || out+=".mp4"
+[[ $out == -* ]] && out="./$out"
+out_dir=$(dirname -- "$out")
+[[ -d $out_dir ]] || die "no existe la carpeta '$out_dir'"
+[[ -w $out_dir ]] || die "no tenés permiso para escribir en '$out_dir'"
+if [[ -e $out ]] && ((!force)); then
+  die "'$out' ya existe (usá --force para sobrescribirlo)"
+fi
+
+# --- Dependencies -----------------------------------------------------------
+
+for cmd in yt-dlp ffmpeg ffprobe awk; do
+  command -v "$cmd" >/dev/null 2>&1 && continue
+  case $cmd in
+    yt-dlp) die "no encuentro yt-dlp; corré el install.sh de clip" ;;
+    ffmpeg | ffprobe) die "no encuentro $cmd; en Debian/Ubuntu: sudo apt install ffmpeg" ;;
+    *) die "no encuentro $cmd" ;;
+  esac
+done
+
+# --- Work -------------------------------------------------------------------
+
+# Section to download, in whole seconds: [start - margin, start + duration + margin]
+read -r section_start section_end offset < <(
+  awk -v s="$start" -v d="$duration" -v m="$margin" 'BEGIN {
+    a = s - m; if (a < 0) a = 0; a = int(a)
+    b = s + d + m; b = (b == int(b)) ? b : int(b) + 1
+    printf "%d %d %.3f\n", a, b, s - a
+  }'
+)
+
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/clip.XXXXXXXX")
+trap 'rm -rf -- "$tmp"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+# --ignore-config: the user's yt-dlp config (output templates, -x, ...) must not
+# change what lands in $tmp. Extra options go through "--" instead.
+yt-dlp --ignore-config --no-playlist -t mp4 \
+  --download-sections "*${section_start}-${section_end}" \
+  -o "$tmp/raw.%(ext)s" \
+  "${ytdlp_extra[@]}" -- "$url" ||
+  die "yt-dlp falló (si antes andaba, probá actualizarlo con: yt-dlp -U)"
+
+shopt -s nullglob
+raw=("$tmp"/raw.*)
+shopt -u nullglob
+((${#raw[@]} == 1)) || die "yt-dlp no dejó el archivo esperado"
+
+# Encode into $tmp first, so a failed or interrupted run never leaves a broken
+# file at the destination.
+ffmpeg -hide_banner -loglevel error -nostdin -y \
+  -ss "$offset" -i "${raw[0]}" -t "$duration" \
+  -map 0:v:0 -map '0:a:0?' \
+  -c:v libx264 -crf 18 -preset veryfast -pix_fmt yuv420p \
+  -c:a aac -b:a 192k -movflags +faststart \
+  "$tmp/out.mp4" ||
+  die "ffmpeg no pudo cortar el clip"
+
+# ffprobe prints "N/A" when the file has no frames (start past the end).
+clip_len=$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$tmp/out.mp4" 2>/dev/null || true)
+if ! [[ $clip_len =~ ^[0-9]+(\.[0-9]+)?$ ]] || ! awk -v l="$clip_len" 'BEGIN { exit !(l > 0.05) }'; then
+  die "el clip quedó vacío: ¿el inicio está después del final del video?"
+fi
+if awk -v l="$clip_len" -v d="$duration" 'BEGIN { exit !(l < d - 0.5) }'; then
+  printf '%s: aviso: el video termina antes; el clip dura %.1f s\n' "$PROG" "$clip_len" >&2
+fi
+
+mv -f -- "$tmp/out.mp4" "$out"
+printf 'Listo: %s (%.1f s desde %s)\n' "$out" "$clip_len" "$start_arg"
