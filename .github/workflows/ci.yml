@@ -1,0 +1,41 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends curl ffmpeg man-db shellcheck locales
+          # The comma-decimal test needs a real es_AR locale, not the C fallback.
+          sudo locale-gen es_AR.UTF-8
+
+      - name: Syntax and ShellCheck
+        run: |
+          bash -n bin/clip install.sh tests/test_install.sh tests/test_clip.sh
+          shellcheck -x bin/clip install.sh tests/test_install.sh tests/test_clip.sh
+
+      - name: Check man page
+        run: |
+          warnings=$(man --warnings -E UTF-8 -l man/clip.1 2>&1 >/dev/null)
+          if [[ -n $warnings ]]; then
+            printf '%s\n' "$warnings" >&2
+            exit 1
+          fi
+
+      - name: Test install.sh
+        run: ./tests/test_install.sh
+
+      - name: Test bin/clip
+        run: ./tests/test_clip.sh

@@ -8,9 +8,9 @@ Thanks for helping. This file covers the layout, the design decisions behind the
 install.sh      installer / uninstaller
 bin/clip        the tool (bash)
 man/clip.1      man page (plain man(7), no build step)
+tests/          offline test scripts (plain bash)
+.github/        CI workflow
 ```
-
-Planned: `tests/`, `.github/workflows/ci.yml`.
 
 ## Conventions
 
@@ -30,31 +30,34 @@ Planned: `tests/`, `.github/workflows/ci.yml`.
 - `main` runs only when the script is executed, not when sourced, so tests can source it and override `fetch` and `latest_tag`.
 - `yt-dlp-ejs` needs deno >= 2.3 or node >= 22. Debian 13 ships nodejs 20.x, so Node is not a drop-in alternative.
 
-## Testing (to be recreated in `tests/`)
+## Testing
 
-Status: shellcheck 0.12 clean. An earlier sandbox run (Ubuntu 24.04, non-root, local fixtures) passed 32 installer and 14 clip scenarios, but those scripts were not kept. A real-network run in a `debian:13` container passed: install with `--install-deps`, the no-`sudo` errors, `--modify-path`, a real clip from archive.org, `--uninstall`. Frame accuracy was also checked over HLS (local `.m3u8`, 6 s segments): same ~43.8 dB as progressive MP4.
+Run everything CI runs (needs `ffmpeg`, `python3`, `curl`, `shellcheck`, `man-db`):
 
-Installer harness: non-root user, clean `HOME`, `PATH` without `~/.local/bin`. Source `install.sh`, override `fetch` (copy the fixture named by the URL basename) and `latest_tag`, call `main "$@"`. Scenarios:
+```bash
+bash -n bin/clip install.sh tests/*.sh
+shellcheck -x bin/clip install.sh tests/*.sh
+man --warnings -E UTF-8 -l man/clip.1 >/dev/null
+./tests/test_install.sh
+./tests/test_clip.sh
+```
 
-- `--dry-run` creates nothing, `.bashrc` unchanged.
-- Install: 3 executables + man page, 4 manifest entries, `.bashrc` unchanged, PATH advice printed.
-- Rerun: mtimes unchanged, nothing reinstalled.
-- `--modify-path` twice: one block; `bash -ic 'command -v clip'` finds it.
-- `--uninstall`: binaries gone, `.bashrc` byte-identical (when it ended in a newline), manifest gone; a second uninstall is a no-op.
-- fish: `--modify-path` with `SHELL=/usr/bin/fish` writes `clip-installer.fish`; `--uninstall` deletes the file.
-- A `.bashrc` with the start marker but no end marker: uninstall leaves it untouched and warns.
-- Tampered binary: non-zero exit, nothing installed.
-- Foreign `~/.local/bin/clip`: kept through install and uninstall.
-- Symlinked `.bashrc`: still a symlink after modify + uninstall.
-- `.bashrc` without a trailing newline: last line intact (it gains a final newline).
-- Recent yt-dlp elsewhere in `PATH`: reused, not installed.
-- `bash < install.sh` from another directory: fails with the clone hint.
-- Root: refused.
-- Man page: `man -w clip` finds it once `~/.local/bin` is in `PATH`; a foreign `clip.1` is kept; uninstall removes it and empty `man1`/`man`, but keeps other man pages.
-- Interrupt mid-download (SIGTERM / SIGINT to the process group): exit 143 / 130, no `clip-install.*` left in `TMPDIR`.
-- Missing system packages: with stub `apt-get`/`sudo`, `--install-deps` runs `sudo apt-get install -y -- ...`; without a terminal and without the flag it prints the hint (and dies only if `curl` is missing).
+Both test scripts are offline, plain bash, and work only inside temporary directories. CI (`.github/workflows/ci.yml`) runs them on `ubuntu-latest` on every push to `main` and every pull request. The comma-decimal test needs the `es_AR.UTF-8` locale: locally it is skipped if missing; on CI (`CI` set) a missing locale is a failure, since the C fallback would make the test prove nothing.
 
-`clip` harness: a local HTTP server serving a generated 60 s video (`testsrc2` + `sine`, `keyint=150`, a keyframe every 5 s). Frame accuracy: the first frame of a clip starting at 22.4 s against a reference PNG at 22.4 s, compared with ffmpeg `psnr` (about 44.6 dB, against about 16.8 dB versus the keyframe at 20 s). Build the reference by decoding (`-i src -ss 22.4`), not by input seeking, or the reference itself is off. Also: `LC_NUMERIC=es_AR.UTF-8`, odd-size source (641x359), output as an existing folder or with a `.webm` extension (refused), more than 4 positional arguments, duration 5.0 ± 0.1, streams `h264,yuv420p` + `aac`, default extension, existing output refused before download, `--force`, bad input -> exit 2, start past the end, clip past the end warns, hostile `~/.config/yt-dlp/config` ignored, source without audio, `--help` / `--version`.
+**`tests/test_install.sh`** sources `install.sh` in a clean `HOME` (with `PATH` without `~/.local/bin`), overrides `fetch` (copies the local fixture named by the URL basename) and `latest_tag` (fixed tags), and calls `main "$@"`. Fixtures: a fake `yt-dlp` with `SHA2-256SUMS`, a fake Deno zip with `.sha256sum`. Covers: `--dry-run` creates nothing; install (3 executables + man page, 4 manifest entries, `.bashrc` untouched, PATH advice); `man -w clip` resolves; rerun keeps mtimes; `--modify-path` twice adds one block; uninstall removes everything (including empty `man1`) and restores `.bashrc`; second uninstall is a no-op; fish file deleted on uninstall; symlinked `.bashrc` survives; missing end marker is left alone with a warning; tampered checksum installs nothing; foreign `~/.local/bin/clip` kept; recent yt-dlp in `PATH` reused; unset `SHELL`; `bash < install.sh` fails with the clone hint.
+
+**`tests/test_clip.sh`** generates fixtures with ffmpeg (30 s `testsrc2` + `sine`, keyframe every 5 s; a 321x241 yuv444p source; a source without audio), serves them with `python3 -m http.server`, and puts a stub `yt-dlp` first in `PATH` that logs its arguments and cuts the requested section with ffmpeg the way yt-dlp's ffmpeg downloader does. Covers: `--help`/`--version`; usage errors exit 2 (including too many arguments and a `.webm` output); existing output and missing folder rejected before any download; frame accuracy (first frame vs. the 12.4 s reference, PSNR ≥ 30 dB and 10 dB better than the keyframe at 10 s); duration 5.0 ± 0.15; `h264,yuv420p` + `aac`; `--ignore-config`, `--no-playlist` and pass-through args reach yt-dlp; default extension; `--force`; folder output; odd size rounded to even; no-audio source; start past the end (exit 1, no file); clip past the end warns; `LC_NUMERIC=es_AR.UTF-8`.
+
+Each of these bugs was reintroduced once to confirm the tests catch it: no `LC_NUMERIC=C`, an offset 1 s off, a keyframe cut, no `--ignore-config`, the fish file left behind, no checksum check, the old marker removal. Not caught: dropping the even-size scale filter, because ffmpeg 7 rounds odd sizes by itself (older ffmpeg fails instead).
+
+Checked by hand only, not in the scripts:
+
+- Real network: a `debian:13` container ran install with `--install-deps`, the no-`sudo` errors, `--modify-path`, a real clip from archive.org (Big Buck Bunny, CC-BY), and `--uninstall`.
+- HLS: frame accuracy over a local `.m3u8` (6 s segments) matches progressive MP4 (~43.8 dB).
+- Interrupts: SIGTERM / SIGINT to the installer's process group mid-download exit 143 / 130 and leave no `clip-install.*` in `TMPDIR`.
+- Missing system packages with stub `apt-get`/`sudo`: `--install-deps` runs `sudo apt-get install -y -- ...`; without a terminal and without the flag it prints the hint, and dies only if `curl` is missing.
+- `.bashrc` without a trailing newline keeps its last line (it gains a final newline); `bash -ic 'command -v clip'` finds clip after `--modify-path`; root is refused.
+- The CI job itself, mirrored in an `ubuntu:24.04` container as a non-root user. Docker's Ubuntu image is minimized and `/usr/bin/man` is a stub there: restore it with `rm /usr/bin/man && dpkg-divert --remove --rename /usr/bin/man`, or the man checks pass or fail for the wrong reason.
 
 Gotchas:
 
@@ -65,10 +68,9 @@ Gotchas:
 
 ## Open items
 
-1. `tests/` (bats-core or plain bash) + GitHub Actions: shellcheck + tests on `ubuntu-latest`.
-2. No copyrighted example URLs anywhere in the docs: the 2020 DMCA notice against youtube-dl cited test URLs of songs.
-3. Optional GPG check of `SHA2-256SUMS.sig` for yt-dlp (key: `public.key` in the yt-dlp repo, to be confirmed).
-4. Maybe: musl (`yt-dlp_musllinux`), real zsh/fish runs.
+1. No copyrighted example URLs anywhere in the docs: the 2020 DMCA notice against youtube-dl cited test URLs of songs.
+2. Optional GPG check of `SHA2-256SUMS.sig` for yt-dlp (key: `public.key` in the yt-dlp repo, to be confirmed).
+3. Maybe: musl (`yt-dlp_musllinux`), real zsh/fish runs.
 
 ## Sources
 
