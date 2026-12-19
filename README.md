@@ -1,4 +1,13 @@
-# clip
+# <h1 align="center">ClipIt</h1>
+
+<p align="center">Frame-exact short clips from online videos, in one command.</p>
+
+<p align="center">
+  <a href="https://github.com/leomenini/ClipIt/actions/workflows/ci.yml"><img src="https://github.com/leomenini/ClipIt/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/leomenini/ClipIt" alt="License: MIT"></a>
+  <img src="https://img.shields.io/badge/platform-Linux-informational" alt="Platform: Linux">
+  <img src="https://img.shields.io/badge/shell-bash-4EAA25?logo=gnubash&logoColor=white" alt="Bash">
+</p>
 
 `clip` cuts frame-exact short clips (MP4, H.264 + AAC) from online videos with [yt-dlp](https://github.com/yt-dlp/yt-dlp) and [ffmpeg](https://ffmpeg.org). It is built for Linux beginners on Debian, Ubuntu, Linux Mint and other apt-based distros.
 
