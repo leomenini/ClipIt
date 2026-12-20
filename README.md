@@ -11,9 +11,9 @@
 
 <p align="center"><img src="docs/demo.gif" alt="clip cutting an 8-second clip at 0:22" width="900"></p>
 
-ClipIt installs the `clip` command. It cuts an exact clip (MP4, H.264 + AAC) out of an online video with [yt-dlp](https://github.com/yt-dlp/yt-dlp) and [ffmpeg](https://ffmpeg.org), downloading only the part it needs. It is built for Linux beginners on Debian, Ubuntu, Linux Mint and other apt-based distros.
+ClipIt installs the `clip` command. `clip` downloads only the part of an online video it needs with [yt-dlp](https://github.com/yt-dlp/yt-dlp), cuts it at the exact frame with [ffmpeg](https://ffmpeg.org), and saves an MP4 (H.264 + AAC). It targets Debian, Ubuntu, Linux Mint and other apt-based distros.
 
-Only download content you have the right to download. Check the terms of the site and the copyright of the video.
+Only download videos you have the right to download.
 
 ## Quick start
 
@@ -25,44 +25,59 @@ cd ClipIt
 ```
 
 ```bash
-clip "VIDEO_URL" 1:30 8 goal.mp4     # 8 seconds starting at 1:30
+clip "VIDEO_URL" 1:30 8 goal.mp4     # 8 seconds from 1:30, saved as goal.mp4
 ```
 
-The installer needs no root: run it as your normal user. Preview it first with `./install.sh --dry-run`. If `~/.local/bin` is not in your `PATH` yet, the installer tells you what to do (usually: log out and back in).
+Run the installer as your normal user, not root. `./install.sh --dry-run` shows what it would do. If `~/.local/bin` is not in your `PATH`, the installer says how to fix it (usually: log out and back in).
 
 ## Usage
 
 ```
-clip [options] URL START [DURATION=5] [OUTPUT] [-- yt-dlp args]
+clip [options] URL START [DURATION] [OUTPUT] [-- yt-dlp args]
 ```
 
 | Argument | Meaning |
 | --- | --- |
-| `URL` | video link, in quotes (`http://` or `https://`) |
-| `START` | `SS`, `MM:SS` or `HH:MM:SS`; decimals allowed (`1:30.5`); fields after the first must be < 60 |
+| `URL` | video link in quotes, `http://` or `https://` |
+| `START` | `SS`, `MM:SS` or `HH:MM:SS`, decimals allowed (`1:30.5`) |
 | `DURATION` | seconds, default `5` |
-| `OUTPUT` | output `.mp4` file (`.mp4` is added if there is no extension), or an existing folder to save the default name in; default `clip_YYYYmmdd_HHMMSS.mp4` (see below for the folder) |
+| `OUTPUT` | `.mp4` file (`.mp4` added if missing) or existing folder; default name `clip_YYYYmmdd_HHMMSS.mp4` |
 
-Options: `-d, --dir DIR` (save in `DIR`; with a bare `OUTPUT` name, saves `DIR/OUTPUT`), `-m, --margin SEC` (extra seconds downloaded around the clip, default 10), `-f, --force` (overwrite an existing output), `-h, --help`, `-V, --version`. Full reference: `man clip`.
+| Option | Effect |
+| --- | --- |
+| `-d`, `--dir DIR` | save in `DIR`; with a bare `OUTPUT` name, save as `DIR/OUTPUT` |
+| `-m`, `--margin SEC` | extra seconds downloaded around the clip, default `10` |
+| `-f`, `--force` | overwrite an existing output |
+| `-h`, `--help` / `-V`, `--version` | help / version |
 
-Where the clip goes, first match wins: `OUTPUT`, `--dir`, the `CLIP_DIR` environment variable, the current folder, and, if the current folder is not writable, your Videos folder (from `xdg-user-dir VIDEOS`, with a notice). A `--dir` or `CLIP_DIR` that does not exist or is not writable is an error, never silently replaced. `Done:` always prints the full path of the saved file.
+Full reference: `man clip`.
+
+**Where the clip goes**, first match wins:
+
+1. `OUTPUT`, relative to the current folder
+2. `--dir DIR`
+3. `CLIP_DIR` environment variable
+4. current folder
+5. your Videos folder (from `xdg-user-dir VIDEOS`), only if the current folder is not writable; `clip` prints a notice
+
+A `--dir` or `CLIP_DIR` that does not exist or is not writable is an error. `clip` never picks another folder instead. `Done:` prints the full path of the file.
 
 ```bash
-export CLIP_DIR=~/clips    # e.g. in ~/.bashrc: always save there by default
+export CLIP_DIR=~/clips    # put in ~/.bashrc to always save there
 ```
 
-Anything after `--` goes straight to yt-dlp, for example for videos that need a login:
+Anything after `--` goes to yt-dlp unchanged, e.g. for videos that need a login:
 
 ```bash
 clip "VIDEO_URL" 1:30 8 -- --cookies-from-browser firefox
 ```
 
-Exit codes: `0` ok, `1` runtime error, `2` usage error, `130` interrupted (Ctrl+C), `143` terminated (SIGTERM).
+Exit codes: `0` ok, `1` runtime error, `2` usage error, `130` Ctrl+C, `143` SIGTERM.
 
 ## Update and uninstall
 
 ```bash
-yt-dlp -U                  # update yt-dlp (do this first if downloads suddenly fail)
+yt-dlp -U                  # update yt-dlp (first thing to try if downloads fail)
 deno upgrade               # update Deno
 git pull && ./install.sh   # update clip
 ./install.sh --uninstall   # remove everything the installer added
@@ -73,13 +88,13 @@ git pull && ./install.sh   # update clip
 <details>
 <summary><b>What the installer does (and never does)</b></summary>
 
-`install.sh` installs `clip`, `yt-dlp` and Deno into `~/.local/bin`, and the `clip` man page into `~/.local/share/man/man1`.
+`install.sh` puts `clip`, `yt-dlp` and Deno in `~/.local/bin`, and the man page in `~/.local/share/man/man1`.
 
-Things it never does without being asked: edit shell config files, use `sudo`, or overwrite a file it did not install. Everything it installs is recorded in `~/.local/share/clip/manifest`; `--uninstall` removes exactly those entries and the `PATH` block, and nothing else. Your shell file comes back as it was; the one difference is that a file that did not end in a newline keeps the newline the installer added before its block.
+Without being asked, it never edits shell config files, uses `sudo`, or overwrites a file it did not install. It records every file in `~/.local/share/clip/manifest`. `--uninstall` removes those files and the `PATH` block, nothing else. Your shell file comes back as it was, except that a file without a final newline keeps the newline added before the block.
 
-If `~/.local/bin` is not in your `PATH`, you can log out and back in (Debian/Ubuntu/Mint add `~/.local/bin` at login once the folder exists), add the printed `export` line to your shell config, or rerun with `--modify-path` and let the installer do it.
+If `~/.local/bin` is not in your `PATH`: log out and back in (Debian/Ubuntu/Mint add it at login once the folder exists), add the printed `export` line to your shell config, or rerun with `--modify-path`.
 
-Only `git clone` + `./install.sh` is supported. Piping the script into bash (`curl | bash`) stops with a hint to clone the repo, because the installer needs `bin/clip` next to it.
+Only `git clone` + `./install.sh` is supported. `curl | bash` stops with a hint to clone, because the installer needs `bin/clip` next to it.
 
 </details>
 
@@ -88,12 +103,12 @@ Only `git clone` + `./install.sh` is supported. Piping the script into bash (`cu
 
 | Option | Effect |
 | --- | --- |
-| `-n`, `--dry-run` | show everything it would do, change nothing |
+| `-n`, `--dry-run` | show what it would do, change nothing |
 | `--install-deps` | install missing system packages with `sudo apt install`, without asking |
-| `--modify-path` | add `~/.local/bin` to `PATH` in `~/.bashrc`, `~/.zshrc` or fish `conf.d` (a marked block, added once) |
+| `--modify-path` | add `~/.local/bin` to `PATH` in `~/.bashrc`, `~/.zshrc` or fish `conf.d` (one marked block) |
 | `--bin-dir DIR` | install into `DIR` instead of `~/.local/bin` (if `DIR` ends in `/bin`, the man page goes to `DIR/../share/man/man1`) |
-| `--skip-yt-dlp`, `--skip-deno` | do not install that component |
-| `-f`, `--force` | reinstall and replace files even if this script did not install them |
+| `--skip-yt-dlp`, `--skip-deno` | skip that component |
+| `-f`, `--force` | replace files even if this script did not install them |
 | `--uninstall` | remove everything this script installed |
 
 </details>
@@ -105,44 +120,44 @@ Only `git clone` + `./install.sh` is supported. Piping the script into bash (`cu
 | --- | --- | --- |
 | `git` | cloning this repo | you (`sudo apt install git`) |
 | `curl` | downloading yt-dlp and Deno | `apt` (see below) |
-| `ca-certificates` | trusting HTTPS connections to GitHub | `apt` (see below) |
+| `ca-certificates` | HTTPS to GitHub | `apt` (see below) |
 | `ffmpeg` (includes `ffprobe`) | cutting and encoding | `apt` (see below) |
-| `unzip` | unpacking Deno; only needed if there is no `python3` (which falls back to `python3 -m zipfile`) | `apt` (see below) |
+| `unzip` | unpacking Deno, only without `python3` | `apt` (see below) |
 | `yt-dlp` | downloading the video section | `install.sh` (official release binary) |
-| Deno | JavaScript runtime that YouTube downloads need | `install.sh` (official release binary) |
+| Deno | JavaScript runtime YouTube downloads need | `install.sh` (official release binary) |
 | `python3` >= 3.10 | optional: picks the lighter yt-dlp build | already on Debian/Ubuntu/Mint |
 
-**System packages.** If `curl`, `ca-certificates`, `ffmpeg` or `unzip` are missing, the installer lists them and asks `Install them now with 'sudo apt install ...'? [y/N]`. Say `y` and it runs that command (the only time it uses `sudo`). To skip the question use `./install.sh --install-deps`. When it cannot ask (no terminal), it prints the exact `sudo apt install ...` line instead. You can also install them yourself first:
+**System packages.** If `curl`, `ca-certificates`, `ffmpeg` or `unzip` are missing, the installer asks `Install them now with 'sudo apt install ...'? [y/N]`. `y` runs that command, the only `sudo` it ever uses. `--install-deps` skips the question. With no terminal, it prints the `sudo apt install ...` line instead. To install them yourself:
 
 ```bash
 sudo apt update
 sudo apt install curl ca-certificates ffmpeg unzip
 ```
 
-`sudo` is not installed if you set a root password during the Debian install. In that case the installer stops and tells you to run the `apt install` line as root (`su -`), then run `./install.sh` again. Run `sudo apt update` first on a very fresh system, since the installer does not refresh the package lists.
+No `sudo` (Debian installed with a root password): the installer stops and tells you to run the `apt install` line as root (`su -`), then rerun `./install.sh`. On a fresh system run `sudo apt update` first; the installer does not refresh package lists.
 
-**yt-dlp and Deno** are downloaded from their official GitHub releases and checked against the SHA-256 sums published in the same release. If you already have a recent yt-dlp (>= 2025.11.12) or any Deno elsewhere in your `PATH`, the installer reuses it.
+**yt-dlp and Deno** come from their official GitHub releases, checked against the SHA-256 sums in the same release. A yt-dlp >= 2025.11.12 or any Deno already in your `PATH` is reused.
 
-Why not `apt install yt-dlp`? Debian 13 ships 2025.04.30, too old for YouTube. Why Deno? Since yt-dlp 2025.11.12, YouTube needs an external JS runtime, and yt-dlp uses Deno by default. Official yt-dlp binaries already bundle the `yt-dlp-ejs` component.
+Not `apt install yt-dlp`: Debian 13 ships 2025.04.30, too old for YouTube. Deno: since yt-dlp 2025.11.12, YouTube needs an external JS runtime and yt-dlp uses Deno by default. Official yt-dlp binaries bundle `yt-dlp-ejs`.
 
 </details>
 
 <details>
 <summary><b>How it works</b></summary>
 
-1. yt-dlp downloads only `[start - margin, start + duration + margin]` (whole seconds), without re-encoding.
-2. ffmpeg seeks to the exact offset and encodes `libx264 -crf 18 -preset veryfast -pix_fmt yuv420p`, `aac 192k`, `+faststart`, into a temp folder.
-3. The result is moved to the destination, so a failed or interrupted run never leaves a broken file.
+1. yt-dlp downloads `[start - margin, start + duration + margin]` (whole seconds), no re-encode.
+2. ffmpeg seeks to the exact frame and encodes `libx264 -crf 18 -preset veryfast -pix_fmt yuv420p`, `aac 192k`, `+faststart` into a temp folder.
+3. The file is moved to the destination only when complete, so a failed run leaves no broken file.
 
-Why two steps? `--force-keyframes-at-cuts` broke the audio, and plain `--download-sections` cuts at keyframes, so the start is imprecise. Cutting locally with ffmpeg is frame-exact.
+Two steps because `--force-keyframes-at-cuts` broke the audio and plain `--download-sections` cuts at keyframes. Cutting locally with ffmpeg is frame-exact.
 
-Checks before downloading: the URL is http(s), the output folder is resolved (see Usage) and exists and is writable, and the output does not exist yet (unless `--force`). After encoding: an empty clip (start past the end of the video) is an error; a clip shorter than requested is a warning. yt-dlp runs with `--ignore-config`, `--no-playlist`, `-t mp4`, so your own yt-dlp config cannot change the intermediate file.
+Before downloading, `clip` checks: the URL is http(s), the output folder resolves (see Usage), exists and is writable, and the output does not exist (unless `--force`). After encoding: an empty clip (start past the end) is an error, a short one is a warning. yt-dlp runs with `--ignore-config`, `--no-playlist`, `-t mp4`, so your yt-dlp config cannot change the intermediate file.
 
 </details>
 
 ## Contributing
 
-Bug reports and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for the layout, design decisions and how to test. To re-record the demo, see [`docs/demo.tape`](docs/demo.tape).
+Bug reports and pull requests welcome. Layout, design decisions and tests: [CONTRIBUTING.md](CONTRIBUTING.md). Re-record the demo with [`docs/demo.tape`](docs/demo.tape).
 
 ## License
 
