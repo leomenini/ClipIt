@@ -1,4 +1,4 @@
-.TH CLIP 1 "December 2026" "clip 0.1.0" "User Commands"
+.TH CLIP 1 "December 2026" "clip 0.2.0" "User Commands"
 .SH NAME
 clip \- cut an exact short clip of an online video as MP4
 .SH SYNOPSIS
@@ -55,10 +55,27 @@ is added; any extension other than
 .B .mp4
 is refused.
 If it is an existing folder, the clip is saved inside it with the default name.
+Relative paths are relative to the current folder.
 Default:
 .BI clip_ YYYYMMDD _ HHMMSS .mp4
-in the current folder.
+in the folder chosen as described in
+.BR "OUTPUT LOCATION" .
 .SH OPTIONS
+.TP
+.BR \-d ", " \-\-dir " " \fIDIR\fR
+Save the clip in
+.I DIR
+with the default name.
+If
+.I OUTPUT
+is also given, it must be a bare file name (no
+.BR / ),
+and it is saved as
+.IR DIR / OUTPUT .
+.I DIR
+must exist and be writable, or
+.B clip
+stops with exit status 2.
 .TP
 .BR \-m ", " \-\-margin " " \fISEC\fR
 Extra whole seconds downloaded before and after the clip.
@@ -85,6 +102,45 @@ runs
 with
 .BR \-\-ignore\-config ,
 so your own yt-dlp configuration is not used; pass options here instead.
+.SH OUTPUT LOCATION
+The first of these that applies decides where the clip goes:
+.IP 1. 4
+.IR OUTPUT ,
+if given.
+.IP 2. 4
+.BR \-\-dir .
+.IP 3. 4
+.BR CLIP_DIR .
+.IP 4. 4
+The current folder, if it is writable.
+.IP 5. 4
+The Videos folder reported by
+.BR "xdg-user-dir VIDEOS" ,
+with a notice on standard error.
+It is used only if it exists, is writable and is not your home folder
+.RB ( xdg-user-dir
+prints the home folder when no Videos folder is configured).
+If there is none,
+.B clip
+stops with exit status 1; choose a folder with
+.BR \-\-dir .
+.PP
+All these checks run before anything is downloaded.
+When it finishes,
+.B clip
+prints the absolute path of the saved file.
+.SH ENVIRONMENT
+.TP
+.B CLIP_DIR
+Folder to save clips in when neither
+.I OUTPUT
+nor
+.B \-\-dir
+is given.
+It must exist and be writable, or
+.B clip
+stops with exit status 1.
+Empty means unset.
 .SH EXIT STATUS
 .TP
 .B 0
@@ -92,10 +148,19 @@ Success.
 .TP
 .B 1
 Runtime error: download or encoding failed, output already exists,
-output folder missing or not writable, or the clip came out empty.
+output folder missing or not writable (including
+.BR CLIP_DIR ),
+no writable folder to fall back to, or the clip came out empty.
 .TP
 .B 2
-Usage error: wrong arguments.
+Usage error: wrong arguments, a
+.B \-\-dir
+folder that is missing or not writable, or
+.B \-\-dir
+with an
+.I OUTPUT
+that contains
+.BR / .
 .TP
 .B 130
 Interrupted with Ctrl+C.
@@ -117,6 +182,16 @@ Eight seconds starting at 1:30, saved as
 .RS
 .EX
 clip "https://example.com/watch?v=ID" 1:30 8 goal.mp4
+.EE
+.RE
+.PP
+The same, saved in the
+.B clips
+folder of your home:
+.PP
+.RS
+.EX
+clip \-\-dir ~/clips "https://example.com/watch?v=ID" 1:30 8 goal.mp4
 .EE
 .RE
 .PP

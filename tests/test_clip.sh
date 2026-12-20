@@ -79,6 +79,18 @@ EOF
 chmod +x "$STUB_BIN/yt-dlp"
 
 export PATH="$STUB_BIN:$PATH"
+# A CLIP_DIR from the developer's environment would change where clips land.
+unset CLIP_DIR
+
+# Stub xdg-user-dir, only put in PATH by tests that need it. It prints
+# $FAKE_VIDEOS, or $HOME like the real one when VIDEOS is not configured.
+XDG_BIN="$TMP/xdg-bin"
+mkdir -p -- "$XDG_BIN"
+cat >"$XDG_BIN/xdg-user-dir" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "${FAKE_VIDEOS:-$HOME}"
+EOF
+chmod +x "$XDG_BIN/xdg-user-dir"
 
 # 30s video with keyframes every 5s (150 frames @ 30fps)
 ffmpeg -hide_banner -loglevel error -nostdin -y \
@@ -257,12 +269,106 @@ test_bounds_and_locale() {
   pass "comma-decimal locale"
 }
 
+# count_clips DIR: print how many clip_*.mp4 files DIR holds.
+count_clips() {
+  local files
+  shopt -s nullglob
+  files=("$1"/clip_*.mp4)
+  shopt -u nullglob
+  printf '%d\n' "${#files[@]}"
+}
+
+test_default_dir_and_absolute_done() {
+  local dir="$TMP/cwd-default" out
+  mkdir -p -- "$dir"
+  out=$(cd -- "$dir" && "$CLIP" -m 2 "$BASE_URL/video.mp4" 2 1)
+  (($(count_clips "$dir") == 1)) || { fail "default run did not save in the current folder"; return 1; }
+  local file=("$dir"/clip_*.mp4)
+  [[ $out == *"Done: $(realpath -- "${file[0]}") "* ]] || { fail "Done: line lacks absolute path: $out"; return 1; }
+
+  out=$(cd -- "$dir" && "$CLIP" -m 2 "$BASE_URL/video.mp4" 2 1 rel.mp4)
+  [[ $out == *"Done: $(realpath -- "$dir/rel.mp4") "* ]] || { fail "relative OUTPUT not shown absolute: $out"; return 1; }
+  pass "default saves to the current folder; Done: shows an absolute path"
+}
+
+test_dir_flag_and_env() {
+  local a="$TMP/dir-a" b="$TMP/dir-b" c="$TMP/dir-c"
+  mkdir -p -- "$a" "$b" "$c"
+
+  "$CLIP" -m 2 --dir "$a" "$BASE_URL/video.mp4" 2 1 >/dev/null
+  (($(count_clips "$a") == 1)) || { fail "--dir did not save in DIR"; return 1; }
+
+  "$CLIP" -m 2 --dir="$a" "$BASE_URL/video.mp4" 2 1 goal >/dev/null
+  [[ -s $a/goal.mp4 ]] || { fail "--dir with a bare OUTPUT name was not joined"; return 1; }
+
+  CLIP_DIR=$b "$CLIP" -m 2 "$BASE_URL/video.mp4" 2 1 >/dev/null
+  (($(count_clips "$b") == 1)) || { fail "CLIP_DIR not used"; return 1; }
+
+  CLIP_DIR=$b "$CLIP" -m 2 -d "$c" "$BASE_URL/video.mp4" 2 1 >/dev/null
+  (($(count_clips "$c") == 1 && $(count_clips "$b") == 1)) || { fail "--dir did not beat CLIP_DIR"; return 1; }
+
+  local cwd="$TMP/cwd-output"
+  mkdir -p -- "$cwd"
+  (cd -- "$cwd" && CLIP_DIR=$b "$CLIP" -m 2 "$BASE_URL/video.mp4" 2 1 named.mp4 >/dev/null)
+  [[ -s $cwd/named.mp4 && ! -e $b/named.mp4 ]] || { fail "OUTPUT did not beat CLIP_DIR"; return 1; }
+  pass "--dir, CLIP_DIR, --dir beats CLIP_DIR, OUTPUT beats CLIP_DIR"
+}
+
+test_dir_errors() {
+  local log="$TMP/dir-errors.log" ro="$TMP/dir-ro"
+  assert_exit 2 "missing --dir" env YTDLP_LOG="$log" "$CLIP" --dir "$TMP/no-such" "$BASE_URL/video.mp4" 1 2
+  assert_exit 2 "--dir without value" "$CLIP" "$BASE_URL/video.mp4" 1 --dir
+  assert_exit 1 "missing CLIP_DIR" env YTDLP_LOG="$log" CLIP_DIR="$TMP/no-such" "$CLIP" "$BASE_URL/video.mp4" 1 2
+  assert_exit 2 "--dir with OUTPUT path" env YTDLP_LOG="$log" "$CLIP" --dir "$TMP" "$BASE_URL/video.mp4" 1 2 sub/x.mp4
+  if ((EUID != 0)); then
+    mkdir -p -- "$ro"
+    chmod 555 -- "$ro"
+    assert_exit 2 "read-only --dir" env YTDLP_LOG="$log" "$CLIP" --dir "$ro" "$BASE_URL/video.mp4" 1 2
+    assert_exit 1 "read-only CLIP_DIR" env YTDLP_LOG="$log" CLIP_DIR="$ro" "$CLIP" "$BASE_URL/video.mp4" 1 2
+    chmod 755 -- "$ro"
+  fi
+  [[ ! -e $log ]] || { fail "yt-dlp ran despite an invalid folder"; return 1; }
+  pass "invalid --dir exits 2, invalid CLIP_DIR exits 1, --dir + OUTPUT path exits 2, nothing downloaded"
+}
+
+test_videos_fallback() {
+  if ((EUID == 0)); then
+    printf '  skip: read-only folder fallback (root can write anywhere)\n'
+    return 0
+  fi
+  local ro="$TMP/cwd-ro" videos="$TMP/Vídeos" log="$TMP/fallback.log" err rc
+  mkdir -p -- "$ro" "$videos"
+  chmod 555 -- "$ro"
+
+  err=$(cd -- "$ro" && PATH="$XDG_BIN:$PATH" FAKE_VIDEOS=$videos \
+    "$CLIP" -m 2 "$BASE_URL/video.mp4" 2 1 2>&1 >/dev/null) || { fail "fallback run failed: $err"; chmod 755 -- "$ro"; return 1; }
+  [[ $err == *"current folder is not writable, saving to $videos"* ]] || { fail "missing fallback notice: $err"; chmod 755 -- "$ro"; return 1; }
+  (($(count_clips "$videos") == 1)) || { fail "fallback did not save in the Videos folder"; chmod 755 -- "$ro"; return 1; }
+
+  # xdg-user-dir printing $HOME means VIDEOS is unset: no fallback. A fake
+  # HOME keeps a regression from writing into the real one.
+  local fake_home="$TMP/fake-home"
+  mkdir -p -- "$fake_home"
+  rc=0
+  (cd -- "$ro" && HOME=$fake_home PATH="$XDG_BIN:$PATH" YTDLP_LOG="$log" \
+    "$CLIP" -m 2 "$BASE_URL/video.mp4" 2 1 >/dev/null 2>&1) || rc=$?
+  chmod 755 -- "$ro"
+  ((rc == 1)) || { fail "no Videos folder: expected exit 1, got $rc"; return 1; }
+  [[ ! -e $log ]] || { fail "yt-dlp ran with no usable folder"; return 1; }
+
+  pass "read-only cwd falls back to the Videos folder, or fails without one"
+}
+
 printf 'Running bin/clip tests...\n'
 test_help_and_version
 test_usage_errors
 test_preflight_output_checks
 test_frame_accurate_cut
 test_output_naming_and_force
+test_default_dir_and_absolute_done
+test_dir_flag_and_env
+test_dir_errors
+test_videos_fallback
 test_odd_dimensions_and_no_audio
 test_bounds_and_locale
 

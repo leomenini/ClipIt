@@ -41,9 +41,15 @@ clip [options] URL START [DURATION=5] [OUTPUT] [-- yt-dlp args]
 | `URL` | video link, in quotes (`http://` or `https://`) |
 | `START` | `SS`, `MM:SS` or `HH:MM:SS`; decimals allowed (`1:30.5`); fields after the first must be < 60 |
 | `DURATION` | seconds, default `5` |
-| `OUTPUT` | output `.mp4` file (`.mp4` is added if there is no extension), or an existing folder to save the default name in; default `clip_YYYYmmdd_HHMMSS.mp4` |
+| `OUTPUT` | output `.mp4` file (`.mp4` is added if there is no extension), or an existing folder to save the default name in; default `clip_YYYYmmdd_HHMMSS.mp4` (see below for the folder) |
 
-Options: `-m, --margin SEC` (extra seconds downloaded around the clip, default 10), `-f, --force` (overwrite an existing output), `-h, --help`, `-V, --version`. Full reference: `man clip`.
+Options: `-d, --dir DIR` (save in `DIR`; with a bare `OUTPUT` name, saves `DIR/OUTPUT`), `-m, --margin SEC` (extra seconds downloaded around the clip, default 10), `-f, --force` (overwrite an existing output), `-h, --help`, `-V, --version`. Full reference: `man clip`.
+
+Where the clip goes, first match wins: `OUTPUT`, `--dir`, the `CLIP_DIR` environment variable, the current folder, and, if the current folder is not writable, your Videos folder (from `xdg-user-dir VIDEOS`, with a notice). A `--dir` or `CLIP_DIR` that does not exist or is not writable is an error, never silently replaced. `Done:` always prints the full path of the saved file.
+
+```bash
+export CLIP_DIR=~/clips    # e.g. in ~/.bashrc: always save there by default
+```
 
 Anything after `--` goes straight to yt-dlp, for example for videos that need a login:
 
@@ -130,7 +136,7 @@ Why not `apt install yt-dlp`? Debian 13 ships 2025.04.30, too old for YouTube. W
 
 Why two steps? `--force-keyframes-at-cuts` broke the audio, and plain `--download-sections` cuts at keyframes, so the start is imprecise. Cutting locally with ffmpeg is frame-exact.
 
-Checks before downloading: the URL is http(s), the output does not exist yet (unless `--force`), and its folder exists and is writable. After encoding: an empty clip (start past the end of the video) is an error; a clip shorter than requested is a warning. yt-dlp runs with `--ignore-config`, `--no-playlist`, `-t mp4`, so your own yt-dlp config cannot change the intermediate file.
+Checks before downloading: the URL is http(s), the output folder is resolved (see Usage) and exists and is writable, and the output does not exist yet (unless `--force`). After encoding: an empty clip (start past the end of the video) is an error; a clip shorter than requested is a warning. yt-dlp runs with `--ignore-config`, `--no-playlist`, `-t mp4`, so your own yt-dlp config cannot change the intermediate file.
 
 </details>
 

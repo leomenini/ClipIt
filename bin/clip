@@ -19,7 +19,7 @@ export LC_NUMERIC=C
 # in PATH (e.g. when clip is run by its full path).
 PATH="$PATH:$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")"
 
-readonly VERSION="0.1.0"
+readonly VERSION="0.2.0"
 readonly PROG="${0##*/}"
 
 usage() {
@@ -32,13 +32,18 @@ Download an exact short clip of a video and save it as MP4 (H.264 + AAC).
   START      seconds (90), mm:ss (1:30) or hh:mm:ss (1:02:30); decimals allowed (1:30.5)
   DURATION   seconds; default 5
   OUTPUT     output .mp4 file, or a folder to save it in;
-             default clip_YYYYMMDD_HHMMSS.mp4
+             default clip_YYYYMMDD_HHMMSS.mp4 in the current folder
 
 Options:
+  -d, --dir DIR      save in DIR with the default name (or OUTPUT, if it is a
+                     bare file name)
   -m, --margin SEC   extra seconds downloaded before and after the clip (default 10)
   -f, --force        overwrite OUTPUT if it already exists
   -h, --help         show this help
   -V, --version      show the version
+
+Where the clip goes, first match wins: OUTPUT, --dir, \$CLIP_DIR, the current
+folder, and the Videos folder if the current folder is not writable.
 
 Anything after -- is passed to yt-dlp as is. For example, for a video that
 requires logging in:
@@ -47,6 +52,7 @@ requires logging in:
 Examples:
   $PROG "URL" 1:30              5 seconds starting at 1:30
   $PROG "URL" 1:30 8 goal.mp4   8 seconds starting at 1:30, saved as goal.mp4
+  $PROG -d ~/clips "URL" 1:30   saved in ~/clips with the default name
 EOF
 }
 
@@ -75,10 +81,26 @@ to_seconds() {
   }' <<<"$1"
 }
 
+# videos_dir: print the user's XDG Videos folder if it is usable. The name is
+# localized, so it comes from xdg-user-dir; that prints $HOME when VIDEOS is
+# not configured, which does not count.
+videos_dir() {
+  local d
+  command -v xdg-user-dir >/dev/null 2>&1 || return 1
+  d=$(xdg-user-dir VIDEOS 2>/dev/null) || return 1
+  [[ -n $d && -d $d && -w $d ]] || return 1
+  if [[ -n ${HOME:-} && $(realpath -m -- "$d") == "$(realpath -m -- "$HOME")" ]]; then
+    return 1
+  fi
+  printf '%s\n' "$d"
+}
+
 # --- Arguments --------------------------------------------------------------
 
 margin=10
 force=0
+dir_opt=""
+dir_set=0
 positional=()
 ytdlp_extra=()
 
@@ -93,6 +115,13 @@ while (($#)); do
       shift
       ;;
     --margin=*) margin=${1#*=} ;;
+    -d | --dir)
+      (($# >= 2)) || usage_error "missing value for $1"
+      dir_opt=$2
+      dir_set=1
+      shift
+      ;;
+    --dir=*) dir_opt=${1#*=}; dir_set=1 ;;
     --) shift; ytdlp_extra=("$@"); break ;;
     -?*) usage_error "unknown option: $1" ;;
     *) positional+=("$1") ;;
@@ -107,7 +136,7 @@ url=${positional[0]}
 start_arg=${positional[1]}
 duration=${positional[2]:-5}
 default_name=clip_$(date +%Y%m%d_%H%M%S).mp4
-out=${positional[3]:-$default_name}
+out=${positional[3]:-}
 
 [[ $url =~ ^https?:// ]] || usage_error "the URL must start with http:// or https://"
 start=$(to_seconds "$start_arg") || usage_error "invalid start time: '$start_arg' (use 90, 1:30 or 1:02:30)"
@@ -115,6 +144,29 @@ if ! [[ $duration =~ ^[0-9]+(\.[0-9]+)?$ ]] || ! awk -v d="$duration" 'BEGIN { e
   usage_error "invalid duration: '$duration' (must be a number of seconds greater than 0)"
 fi
 [[ $margin =~ ^[0-9]+$ ]] || usage_error "invalid margin: '$margin' (must be a whole number)"
+
+# Destination folder, checked before anything is downloaded. A folder the user
+# named (--dir, CLIP_DIR) must work as given: no silent fallback.
+if ((dir_set)); then
+  [[ -z $out || $out != */* ]] ||
+    usage_error "--dir cannot be combined with an OUTPUT path containing '/' (got '$out')"
+  [[ -d $dir_opt ]] || usage_error "--dir: '$dir_opt' is not an existing folder"
+  [[ -w $dir_opt ]] || usage_error "--dir: no write permission in '$dir_opt'"
+  out="${dir_opt%/}/${out:-$default_name}"
+elif [[ -z $out && -n ${CLIP_DIR:-} ]]; then
+  [[ -d $CLIP_DIR ]] || die "CLIP_DIR: '$CLIP_DIR' is not an existing folder"
+  [[ -w $CLIP_DIR ]] || die "CLIP_DIR: no write permission in '$CLIP_DIR'"
+  out="${CLIP_DIR%/}/$default_name"
+elif [[ -z $out ]]; then
+  if [[ -w . ]]; then
+    out=$default_name
+  else
+    videos=$(videos_dir) ||
+      die "current folder is not writable and there is no usable Videos folder; choose one with --dir DIR"
+    printf '%s: current folder is not writable, saving to %s\n' "$PROG" "$videos" >&2
+    out="${videos%/}/$default_name"
+  fi
+fi
 
 # Output: a folder gets the default name inside it; add .mp4 if there is no
 # extension; refuse other extensions, since the file is always MP4.
@@ -198,4 +250,4 @@ if awk -v l="$clip_len" -v d="$duration" 'BEGIN { exit !(l < d - 0.5) }'; then
 fi
 
 mv -f -T -- "$tmp/out.mp4" "$out"
-printf 'Done: %s (%.1f s from %s)\n' "$out" "$clip_len" "$start_arg"
+printf 'Done: %s (%.1f s from %s)\n' "$(realpath -m -- "$out")" "$clip_len" "$start_arg"
